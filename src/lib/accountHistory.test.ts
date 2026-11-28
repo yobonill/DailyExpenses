@@ -160,3 +160,25 @@ describe("account history corrections",()=>{
  });
 
 });
+
+ describe("cross currency account transfers",()=>{
+ it.each(["USD","DOP"] as const)("preserves both amounts, fees and reversal from %s",async(currency)=>{
+  let d=fixture(); d.moneyAccounts.a.currency=currency; d.moneyAccounts.b.currency=currency==="USD"?"DOP":"USD";
+  const received=currency==="USD"?625000:160;
+  const form={...input(d),currency,kind:"transfer",toAccountId:"b",receivedMinor:received,feeMinor:100};
+  d=commit(d,await buildHistoryUpdates(d,[],user,scope,form));
+  expect(getMoneyAccountBalance(d,"a")).toBe(989900);
+  expect(getMoneyAccountBalance(d,"b")).toBe(1000000+received);
+  const inbound=Object.values(d.moneyTransactions).find(t=>t.direction==="in")!;
+  expect(inbound.currency).toBe(d.moneyAccounts.b.currency);
+  const target={source:"moneyTransaction" as const,sourceId:inbound.id};
+  expect(historyInput(d,[],scope,target).receivedMinor).toBe(received);
+  d=commit(d,await buildHistoryUpdates(d,[],user,scope,historyInput(d,[],scope,target),target,true));
+  expect(getMoneyAccountBalance(d,"a")).toBe(1000000);
+  expect(getMoneyAccountBalance(d,"b")).toBe(1000000);
+ });
+ it("rejects missing destination amount",async()=>{
+  const d=fixture();d.moneyAccounts.b.currency="USD";
+  await expect(buildHistoryUpdates(d,[],user,scope,{...input(d),kind:"transfer",toAccountId:"b"})).rejects.toThrow();
+ });
+});

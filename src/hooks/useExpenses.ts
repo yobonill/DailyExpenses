@@ -45,7 +45,7 @@ const normalizeExpense = (raw: Partial<Expense> & { id: string }): Expense => {
     moneyAccountId: paymentMethod === "debit" || paymentMethod === "transfer"
       ? typeof raw.moneyAccountId === "string" && raw.moneyAccountId ? raw.moneyAccountId : undefined
       : paymentMethod === "cash" ? "cash" : undefined,
-    transferFeeCents: paymentMethod === "transfer" && Number(raw.transferFeeCents) > 0
+    transferFeeCents: (paymentMethod === "transfer" || paymentMethod === "debit") && Number(raw.transferFeeCents) > 0
       ? Math.round(Number(raw.transferFeeCents))
       : undefined,
     // Captured expenses are real, completed expenses. Treat legacy pending
@@ -340,7 +340,7 @@ export const useExpenses = ({ offlineOnly = false }: UseExpensesOptions = {}): U
         currency: input.paymentMethod === "creditCard" && input.currency === "USD" ? "USD" : "DOP",
         paymentMethod: input.paymentMethod,
         moneyAccountId: input.paymentMethod === "cash" ? "cash" : input.paymentMethod === "debit" || input.paymentMethod === "transfer" ? input.moneyAccountId : undefined,
-        transferFeeCents: input.paymentMethod === "transfer" && input.transferFeeCents && input.transferFeeCents > 0
+        transferFeeCents: (input.paymentMethod === "transfer" || input.paymentMethod === "debit") && input.transferFeeCents && input.transferFeeCents > 0
           ? Math.round(input.transferFeeCents)
           : undefined,
         status: "transferred",
@@ -382,7 +382,7 @@ export const useExpenses = ({ offlineOnly = false }: UseExpensesOptions = {}): U
         currency: changes.paymentMethod === "creditCard" && changes.currency === "USD" ? "USD" : "DOP",
         paymentMethod: changes.paymentMethod,
         moneyAccountId: changes.paymentMethod === "cash" ? "cash" : changes.paymentMethod === "debit" || changes.paymentMethod === "transfer" ? changes.moneyAccountId || null : null,
-        transferFeeCents: changes.paymentMethod === "transfer" && changes.transferFeeCents && changes.transferFeeCents > 0
+        transferFeeCents: (changes.paymentMethod === "transfer" || changes.paymentMethod === "debit") && changes.transferFeeCents && changes.transferFeeCents > 0
           ? Math.round(changes.transferFeeCents)
           : null,
       });

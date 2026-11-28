@@ -409,7 +409,7 @@ export const createFinanceActions = ({ data, user, commitUpdates }: ActionDepend
         ? input.moneyAccountId
         : undefined;
     const accountDebitMinor = isSavings || input.currency === "DOP" ? input.amountMinor : input.settlementAmountDopMinor || 0;
-    const transferFeeMinor = !isSavings && paymentMethod === "bankTransfer" ? Math.max(0, Math.round(input.transferFeeMinor || 0)) : 0;
+    const transferFeeMinor = !isSavings && (paymentMethod === "bankTransfer" || paymentMethod === "debitCard") ? Math.max(0, Math.round(input.transferFeeMinor || 0)) : 0;
     if (accountId) {
       if (!isSelectableMoneyAccount(data, accountId, paymentMethod as "cash" | "bankTransfer" | "debitCard", isSavings ? input.currency : "DOP")) {
         throw new Error(paymentMethod === "cash" ? "Configura primero tu saldo en Efectivo." : "Selecciona una cuenta bancaria activa.");
@@ -1479,7 +1479,7 @@ export const createFinanceActions = ({ data, user, commitUpdates }: ActionDepend
         throw new Error(expense.paymentMethod === "cash" ? "Configura primero tu saldo en Efectivo." : "Selecciona el banco y la cuenta usados para este gasto.");
       }
       const amountMinor = expense.unitPriceCents * expense.quantity;
-      const feeMinor = expense.paymentMethod === "transfer" ? Math.max(0, expense.transferFeeCents || 0) : 0;
+      const feeMinor = (expense.paymentMethod === "transfer" || expense.paymentMethod === "debit") ? Math.max(0, expense.transferFeeCents || 0) : 0;
       const replaceableBalance = linkedMoneyTransactions
         .filter((transaction) => transaction.accountId === accountId)
         .reduce((total, transaction) => total + transaction.amountMinor, getMoneyAccountSpendableBalance(data, accountId));
@@ -1652,7 +1652,7 @@ export const createFinanceActions = ({ data, user, commitUpdates }: ActionDepend
           throw new Error(paymentMethod === "cash" ? "Configura primero tu saldo en Efectivo." : "Selecciona una cuenta bancaria activa.");
         }
         const cashAmount = currency === "USD" ? Math.abs(settlementAmountDopMinor || 0) : Math.abs(amountMinor);
-        const fee = paymentMethod === "bankTransfer" ? Math.max(0, Math.round(transferFeeMinor)) : 0;
+        const fee = (paymentMethod === "bankTransfer" || paymentMethod === "debitCard") ? Math.max(0, Math.round(transferFeeMinor)) : 0;
         const selectedFund = savingsFundId ? data.savingsFunds[savingsFundId] : undefined;
         if (hasUnifiedSavingsAccounts(data) && selectedFund && selectedFund.moneyAccountId !== moneyAccountId) {
           throw new Error("El fondo elegido debe estar guardado en la misma cuenta usada para pagar la tarjeta.");
@@ -1667,7 +1667,7 @@ export const createFinanceActions = ({ data, user, commitUpdates }: ActionDepend
     const paymentCashAmount = type === "payment"
       ? currency === "USD" ? Math.abs(settlementAmountDopMinor || 0) : Math.abs(amountMinor)
       : 0;
-    const normalizedFee = type === "payment" && affectsCurrentBalance && paymentMethod === "bankTransfer"
+    const normalizedFee = type === "payment" && affectsCurrentBalance && (paymentMethod === "bankTransfer" || paymentMethod === "debitCard")
       ? Math.max(0, Math.round(transferFeeMinor))
       : 0;
     const moneyTransactionIds: string[] = [];
@@ -1985,12 +1985,17 @@ export const createFinanceActions = ({ data, user, commitUpdates }: ActionDepend
     transactionDate: string,
     feeMinor = 0,
     notes?: string,
+    receivedMinor?: number,
   ) => {
     if (fromAccountId === toAccountId) throw new Error("Selecciona cuentas diferentes.");
     const fromAccount = data.moneyAccounts[fromAccountId];
     const toAccount = data.moneyAccounts[toAccountId];
     if (!fromAccount || !toAccount || fromAccount.archivedAt || toAccount.archivedAt) throw new Error("Selecciona cuentas disponibles.");
-    if (fromAccount.currency !== toAccount.currency) throw new Error("Solo puedes mover dinero entre cuentas de la misma moneda.");
+    const crossCurrency = fromAccount.currency !== toAccount.currency;
+    if (crossCurrency && fromAccountId === LEGACY_BANK_ACCOUNT_ID) throw new Error("Distribuye el saldo anterior en su moneda original.");
+    const received = crossCurrency ? receivedMinor : amountMinor;
+    if (!Number.isSafeInteger(received) || (received ?? 0) <= 0 || !Number.isSafeInteger(amountMinor) || !Number.isSafeInteger(feeMinor) || feeMinor < 0) throw new Error("Revisa los montos y la comisión.");
+    if (transactionDate < fromAccount.openingDate || transactionDate < toAccount.openingDate) throw new Error("La fecha es anterior al saldo inicial de una cuenta.");
     if (toAccount.id === LEGACY_BANK_ACCOUNT_ID) throw new Error("El saldo bancario anterior solo puede usarse como origen.");
     const amount = Math.round(amountMinor);
     const fee = fromAccount.kind === "bank" ? Math.max(0, Math.round(feeMinor)) : 0;
@@ -2007,8 +2012,8 @@ export const createFinanceActions = ({ data, user, commitUpdates }: ActionDepend
         currency: fromAccount.currency, transactionDate, description: `${fromName} → ${toName}`, transferId, notes: cleanOptional(notes), ...meta(),
       } satisfies MoneyTransaction,
       [`moneyTransactions/${inId}`]: {
-        id: inId, accountId: toAccountId, direction: "in", type: "transfer", amountMinor: amount,
-        currency: fromAccount.currency, transactionDate, description: `${fromName} → ${toName}`, transferId, notes: cleanOptional(notes), ...meta(),
+        id: inId, accountId: toAccountId, direction: "in", type: "transfer", amountMinor: received!,
+        currency: toAccount.currency, transactionDate, description: `${fromName} → ${toName}`, transferId, notes: cleanOptional(notes), ...meta(),
       } satisfies MoneyTransaction,
     };
     if (fee > 0) {

@@ -37,7 +37,7 @@ interface FinancialHubViewProps {
   onSaveAccount: (input: MoneyAccountInput, id?: string) => Promise<void>;
   onInitializeCash: (balance: number, date: string) => Promise<void>;
   onAdjustAccount: (accountId: MoneyAccountId, exact: number, date: string, notes?: string) => Promise<void>;
-  onTransferMoney: (from: MoneyAccountId, to: MoneyAccountId, amount: number, date: string, fee: number, notes?: string) => Promise<void>;
+  onTransferMoney: (from: MoneyAccountId, to: MoneyAccountId, amount: number, date: string, fee: number, notes?: string, receivedMinor?: number) => Promise<void>;
   onReconcileSavingsAccounts: (input: SavingsAccountReconciliationInput) => Promise<void>;
   onSaveSavingsFund: (input: SavingsFundInput, id?: string) => Promise<void>;
   onAddSavingsTransaction: (fundId: string, type: SavingsTransaction["type"], amount: number, date: string, notes?: string) => Promise<void>;

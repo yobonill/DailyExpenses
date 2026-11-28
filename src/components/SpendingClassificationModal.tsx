@@ -94,7 +94,7 @@ export function SpendingClassificationModal({ data, expenses, onClassifyHistoric
           currency: method === "creditCard" ? expense.currency || "DOP" : "DOP",
           paymentMethod: method,
           moneyAccountId: method === "cash" ? CASH_ACCOUNT_ID : method === "debit" || method === "transfer" ? moneyAccountId : undefined,
-          transferFeeCents: method === "transfer" ? expense.transferFeeCents : undefined,
+          transferFeeCents: (method === "transfer" || method === "debit") ? expense.transferFeeCents : undefined,
         });
       }
       setCompleted((value) => [...value, current.key]);

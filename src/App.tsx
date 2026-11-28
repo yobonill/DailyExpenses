@@ -178,7 +178,7 @@ function AuthenticatedApp({ user, onLogout, offlineSession }: { user: AppUserDef
       currency: "DOP",
       paymentMethod: method === "bankTransfer" ? "transfer" : method === "debitCard" ? "debit" : "cash",
       moneyAccountId,
-      transferFeeCents: method === "bankTransfer" ? transferFeeMinor : undefined,
+      transferFeeCents: (method === "bankTransfer" || method === "debitCard") ? transferFeeMinor : undefined,
     });
     const patch = await buildExpenseUpdates(financial.data, user, expense);
     const draft = applyFinancialUpdates(financial.data, patch);

@@ -14,7 +14,7 @@ import { createId } from "./id";
 
 export type HistoryScope = { kind: "account" | "bank" | "card" | "loan"; id: string; currency?: Currency };
 export type HistoryTarget = { source: "moneyTransaction" | "cardTransaction" | "loanTransaction" | "payment" | "expense"; sourceId: string };
-export type HistoryInput = MovementEdit & { cycleMonth?: string; kind: string; toAccountId: string; direction: "in" | "out"; quantity: number; obligationId: string };
+export type HistoryInput = MovementEdit & { cycleMonth?: string; kind: string; toAccountId: string; direction: "in" | "out"; quantity: number; obligationId: string; receivedMinor?: number };
 export function resolveHistoryTarget(data: FinancialData, target: HistoryTarget): HistoryTarget {
   if (target.source === "payment" || target.source === "expense") return target;
   const t = target.source === "moneyTransaction" ? data.moneyTransactions[target.sourceId] : target.source === "cardTransaction" ? data.cardTransactions[target.sourceId] : data.loanTransactions[target.sourceId];
@@ -60,7 +60,7 @@ export function historyInput(data: FinancialData, expenses: Expense[], scope: Hi
   }
   const t=data.moneyTransactions[r.sourceId];
   const pair=t.transferId ? Object.values(data.moneyTransactions).filter(x=>x.transferId===t.transferId && !x.reversedAt) : [];
-  return {...base,kind:t.type,date:t.transactionDate,name:t.description,amountMinor:t.amountMinor,currency:t.currency,accountId:t.accountId,method:data.moneyAccounts[t.accountId]?.kind === "cash" ? "cash" : "bankTransfer",notes:t.notes || "",direction:t.direction,toAccountId:pair.find(x=>x.direction==="in")?.accountId || "",feeMinor:pair.find(x=>x.type==="fee")?.amountMinor || 0};
+  return {...base,kind:t.type,date:t.transactionDate,name:t.description,amountMinor:t.amountMinor,currency:t.currency,accountId:t.accountId,method:data.moneyAccounts[t.accountId]?.kind === "cash" ? "cash" : "bankTransfer",notes:t.notes || "",direction:t.direction,toAccountId:pair.find(x=>x.direction==="in")?.accountId || "",receivedMinor:pair.find(x=>x.type==="transfer"&&x.direction==="in")?.amountMinor,feeMinor:t.type==="fee"?0:pair.find(x=>x.type==="fee")?.amountMinor || 0};
 }
 
 export async function buildHistoryUpdates(data: FinancialData, expenses: Expense[], user: AppUserDefinition, scope: HistoryScope, input: HistoryInput, target?: HistoryTarget, remove=false): Promise<Record<string,unknown>> {
@@ -139,7 +139,7 @@ export async function buildHistoryUpdates(data: FinancialData, expenses: Expense
     } else if(t.transferId) {
       const pair=Object.values(data.moneyTransactions).filter(x=>x.transferId===t.transferId&&!x.reversedAt);
       for(const x of pair) await capture({[`moneyTransactions/${x.id}`]:{...x,reversedAt:now,...meta(x)}});
-      if(!remove) {requireAccount(); await actions().transferMoney(input.accountId,input.toAccountId,input.amountMinor,input.date,input.feeMinor,input.notes);}
+      if(!remove) {requireAccount(); await actions().transferMoney(input.accountId,input.toAccountId,input.amountMinor,input.date,input.feeMinor,input.notes,input.receivedMinor);}
     } else {
       if(t.type!=="adjustment") throw new Error("No se encontró la operación original vinculada.");
       if(!remove) requireAccount();
@@ -167,7 +167,7 @@ export async function buildHistoryUpdates(data: FinancialData, expenses: Expense
     const id=Object.keys(updates).find(p=>p.startsWith("incomeOccurrences/"))!.split("/")[1];
     await actions().receiveIncome(id,input.amountMinor,input.date,input.accountId);
   } else if(input.kind === "transfer") {
-    requireAccount(); await actions().transferMoney(input.accountId,input.toAccountId,input.amountMinor,input.date,input.feeMinor,input.notes);
+    requireAccount(); await actions().transferMoney(input.accountId,input.toAccountId,input.amountMinor,input.date,input.feeMinor,input.notes,input.receivedMinor);
   } else if(input.kind === "fee" || input.kind === "adjustment") {
     requireAccount(); const id=createId();
     await capture({[`moneyTransactions/${id}`]:{id,accountId:input.accountId,currency:input.currency,type:input.kind,direction:input.kind==="fee"?"out":input.direction,amountMinor:Math.abs(input.amountMinor),transactionDate:input.date,description:input.name,notes:input.notes,...meta()}});

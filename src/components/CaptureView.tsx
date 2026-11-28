@@ -62,7 +62,7 @@ export function CaptureView({ onCreate, onSaved, data, activeCardName, transferF
   const canSave = showQuantity && validQuantity && Boolean(category) && Boolean(paymentMethod) && cardReady && sourceReady && !saving;
   const totalCents = unitPriceCents && validQuantity ? unitPriceCents * quantityNumber : 0;
   const suggestedFee = calculateTransferFeeMinor(totalCents, transferFeeRatePercent);
-  const transferFeeCents = paymentMethod === "transfer" && includeTransferFee
+  const transferFeeCents = (paymentMethod === "transfer" || paymentMethod === "debit") && includeTransferFee
     ? parseMoneyToCents(transferFee)
     : 0;
 
@@ -122,7 +122,7 @@ export function CaptureView({ onCreate, onSaved, data, activeCardName, transferF
         currency: paymentMethod === "creditCard" ? currency : "DOP",
         paymentMethod,
         moneyAccountId: paymentMethod === "cash" ? CASH_ACCOUNT_ID : paymentMethod === "debit" || paymentMethod === "transfer" ? moneyAccountId : undefined,
-        transferFeeCents: paymentMethod === "transfer" && includeTransferFee ? transferFeeCents || 0 : undefined,
+        transferFeeCents: (paymentMethod === "transfer" || paymentMethod === "debit") && includeTransferFee ? transferFeeCents || 0 : undefined,
       });
       reset();
       onSaved();
@@ -218,7 +218,7 @@ export function CaptureView({ onCreate, onSaved, data, activeCardName, transferF
                     setPaymentMethod(next);
                     if (next !== "creditCard") setCurrency("DOP");
                     if ((next === "debit" || next === "transfer") && !bankAccounts.some((account) => account.id === moneyAccountId)) setMoneyAccountId(bankAccounts[0]?.id || "");
-                    if (next !== "transfer") { setIncludeTransferFee(false); setTransferFee(""); }
+                    if (next !== "transfer" && next !== "debit") { setIncludeTransferFee(false); setTransferFee(""); }
                   }}
                 >
                   <option value="">Seleccionar forma de pago</option>
@@ -245,13 +245,13 @@ export function CaptureView({ onCreate, onSaved, data, activeCardName, transferF
                 </>
               )}
 
-              {paymentMethod === "transfer" && (
+              {(paymentMethod === "transfer" || paymentMethod === "debit") && (
                 <div className="form-grid inline-finance-options">
                   <label className="checkbox-field"><input type="checkbox" checked={includeTransferFee} onChange={(event) => {
                     const checked = event.target.checked;
                     setIncludeTransferFee(checked);
                     setTransferFee(checked ? (suggestedFee / 100).toFixed(2) : "");
-                  }} /><span><strong>Agregar comisión por transferencia</strong><small>Calcula {transferFeeRatePercent}% automáticamente; puedes editarla.</small></span></label>
+                  }} /><span><strong>Agregar comisión bancaria (incluye pago prioritario)</strong><small>Calcula {transferFeeRatePercent}% automáticamente; puedes editarla.</small></span></label>
                   {includeTransferFee && <label className="capture-field"><span>Comisión</span><div className="money-input-wrap"><span>RD$</span><input inputMode="decimal" value={transferFee} onChange={(event) => setTransferFee(event.target.value)} placeholder="0.00" /></div></label>}
                 </div>
               )}
