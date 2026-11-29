@@ -1,5 +1,5 @@
 import { assertMovementCycleDate } from "./historyCycles";
-import { getActiveBankAccounts } from "./moneyLedger";
+import { getActiveBankAccounts, getAllActiveBankAccounts } from "./moneyLedger";
 import { getLoanBalance } from "./loanLedger";
 import type { FinancialData, Currency } from "../models/finance";
 import type { Expense } from "../models/expense";
@@ -37,7 +37,7 @@ export function historyInput(data: FinancialData, expenses: Expense[], scope: Hi
   if (scope.kind === "loan") base.currency=data.loans[scope.id].currency;
   if (!target) {
     // A deliberate account-history context remains selected. Otherwise prefer Nómina.
-    if(!base.accountId) base.accountId=getActiveBankAccounts(data,scope.kind==="loan"||scope.kind==="card"?"DOP":base.currency)[0]?.id || "";
+    if(!base.accountId) base.accountId=(scope.kind==="card"?getAllActiveBankAccounts(data):getActiveBankAccounts(data,scope.kind==="loan"?"DOP":base.currency))[0]?.id || "";
     return base;
   }
   const r=resolveHistoryTarget(data,target);
@@ -52,7 +52,7 @@ export function historyInput(data: FinancialData, expenses: Expense[], scope: Hi
   }
   if(r.source === "cardTransaction") {
     const t=data.cardTransactions[r.sourceId];
-    return {...base,kind:t.type,date:t.transactionDate,name:t.description,category:t.category || "Otros",amountMinor:t.amountMinor,currency:t.currency,method:t.type === "charge" ? "creditCard" : t.paymentMethod || "bankTransfer",accountId:t.moneyAccountId || "",cardId:t.cardId,feeMinor:t.transferFeeMinor || 0,settlementMinor:t.settlementAmountDopMinor || 0,notes:t.notes || "",fundId:Object.values(data.savingsTransactions).find(x=>x.linkedCardTransactionId===t.id && !x.reversedAt)?.fundId || ""};
+    return {...base,kind:t.type,date:t.transactionDate,name:t.description,category:t.category || "Otros",amountMinor:t.amountMinor,currency:t.currency,method:t.type === "charge" ? "creditCard" : t.paymentMethod || "bankTransfer",accountId:t.moneyAccountId || "",cardId:t.cardId,feeMinor:t.transferFeeMinor || 0,settlementMinor:t.settlementAmountUsdMinor || t.settlementAmountDopMinor || 0,notes:t.notes || "",fundId:Object.values(data.savingsTransactions).find(x=>x.linkedCardTransactionId===t.id && !x.reversedAt)?.fundId || ""};
   }
   if(r.source === "loanTransaction") {
     const t=data.loanTransactions[r.sourceId];
@@ -148,7 +148,7 @@ export async function buildHistoryUpdates(data: FinancialData, expenses: Expense
   } else if(scope.kind === "loan" && input.kind === "adjustment") {
     await actions().adjustLoanBalance(scope.id,getLoanBalance(data,scope.id)+input.amountMinor,input.date,input.notes);
   } else if(scope.kind === "card" || input.kind === "cardPayment") {
-    await actions().addCardTransaction(input.cardId,input.currency,input.kind === "cardPayment"?"payment":input.kind as "charge"|"payment"|"credit"|"adjustment",input.amountMinor,input.date,input.name,input.fundId || undefined,input.settlementMinor || undefined,true,input.accountId,input.method === "cash"?"cash":"bankTransfer",input.feeMinor,input.category);
+    await actions().addCardTransaction(input.cardId,input.currency,input.kind === "cardPayment"?"payment":input.kind as "charge"|"payment"|"credit"|"adjustment",input.amountMinor,input.date,input.name,input.fundId || undefined,input.settlementMinor || undefined,true,input.accountId,input.method === "cash"?"cash":input.method === "debitCard"?"debitCard":"bankTransfer",input.feeMinor,input.category);
   } else if(input.kind === "loanPayment") {
     const loan=data.loans[scope.id]; if(!loan) throw new Error("Selecciona el préstamo.");
     let sourceId=input.obligationId;

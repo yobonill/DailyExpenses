@@ -346,6 +346,8 @@ export interface CardTransaction extends RecordMetadata {
    * The USD amount remains authoritative for reducing the card debt.
    */
   settlementAmountDopMinor?: number;
+  /** Actual USD debited when paying a DOP card balance. */
+  settlementAmountUsdMinor?: number;
   transactionDate: string;
   description: string;
   category?: string;

@@ -3,7 +3,7 @@ import { formatMonthTitle, formatShortDate, getMonthKey, toLocalDateKey } from "
 import { addDaysToDateKey } from "../../lib/financeDates";
 import { formatCurrency, minorToInput, parseMoneyToCents } from "../../lib/money";
 import { estimateLoanInterestMinor, getLoanBalance } from "../../lib/loanLedger";
-import { CASH_ACCOUNT_ID, calculateTransferFeeMinor, getActiveBankAccounts, getMoneyAccountSpendableBalance, isSelectableMoneyAccount, moneyAccountLabel } from "../../lib/moneyLedger";
+import { CASH_ACCOUNT_ID, calculateTransferFeeMinor, getActiveBankAccounts, getAllActiveBankAccounts, getMoneyAccountSpendableBalance, isSelectableMoneyAccount, moneyAccountLabel } from "../../lib/moneyLedger";
 import type { CreditCard, Currency, FinancialData, MoneyAccountId, PaymentMethod } from "../../models/finance";
 
 export function PageHeading({ eyebrow, title, action }: { eyebrow: string; title: string; action?: ReactNode }) {
@@ -71,19 +71,20 @@ export function CheckboxField({ checked, onChange, label, help }: { checked: boo
   );
 }
 
-export function MoneyAccountField({ data, method, value, onChange, label = "Cuenta de origen" }: {
+export function MoneyAccountField({ data, method, value, onChange, label = "Cuenta de origen", allowCrossCurrency = false }: {
   data: FinancialData;
   method: "cash" | "bankTransfer" | "debitCard";
   value: MoneyAccountId;
   onChange: (value: MoneyAccountId) => void;
   label?: string;
+  allowCrossCurrency?: boolean;
 }) {
-  const bankAccounts = getActiveBankAccounts(data);
+  const bankAccounts = allowCrossCurrency ? getAllActiveBankAccounts(data) : getActiveBankAccounts(data);
   if (method === "cash") {
     const cash = data.moneyAccounts[CASH_ACCOUNT_ID];
     return <div className="form-summary"><span>{label}</span><strong>{cash ? `Efectivo · disponible ${formatCurrency(getMoneyAccountSpendableBalance(data, CASH_ACCOUNT_ID), "DOP")}` : "Efectivo sin configurar"}</strong></div>;
   }
-  return <label className="field"><span>{label}</span><select value={value} onChange={(event) => onChange(event.target.value)}><option value="">Seleccionar banco y cuenta</option>{bankAccounts.map((account) => <option key={account.id} value={account.id}>{moneyAccountLabel(account.id, data)} · Disponible {formatCurrency(getMoneyAccountSpendableBalance(data, account.id), "DOP")}</option>)}</select><small className="field-help">Se descontará del disponible sin apartar de esta cuenta.</small></label>;
+  return <label className="field"><span>{label}</span><select value={value} onChange={(event) => onChange(event.target.value)}><option value="">Seleccionar banco y cuenta</option>{bankAccounts.map((account) => <option key={account.id} value={account.id}>{moneyAccountLabel(account.id, data)} · Disponible {formatCurrency(getMoneyAccountSpendableBalance(data, account.id), account.currency)}</option>)}</select><small className="field-help">Se descontará del disponible sin apartar de esta cuenta.</small></label>;
 }
 
 export function EmptyPanel({ title, text }: { title: string; text: string }) {

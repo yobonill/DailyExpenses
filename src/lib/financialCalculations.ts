@@ -87,6 +87,7 @@ export const getCardTransactionEffect = (type: string, amountMinor: number): num
 };
 
 export const getUsdPaymentEffectiveRate = (transaction: CardTransaction): number | null => {
+  if (transaction.type === "payment" && transaction.currency === "DOP" && transaction.settlementAmountUsdMinor && transaction.amountMinor > 0) return transaction.amountMinor / transaction.settlementAmountUsdMinor;
   if (transaction.type !== "payment"
     || transaction.currency !== "USD"
     || transaction.amountMinor <= 0
@@ -104,13 +105,14 @@ const getCardPaymentAmountForCurrency = (
     if (transaction.currency === "DOP") return Math.abs(transaction.amountMinor);
     return Math.abs(transaction.settlementAmountDopMinor || 0);
   }
-  return transaction.currency === "USD" ? Math.abs(transaction.amountMinor) : 0;
+  return transaction.currency === "USD" ? Math.abs(transaction.amountMinor) : Math.abs(transaction.settlementAmountUsdMinor || 0);
 };
 
 const getCardPaymentCashOutflow = (
   transaction: CardTransaction,
   currency: Currency,
 ): number => {
+  if (transaction.settlementAmountUsdMinor) return currency === "USD" && !transaction.reversedAt ? transaction.settlementAmountUsdMinor : 0;
   if (currency === "DOP") return getCardPaymentAmountForCurrency(transaction, "DOP");
   if (transaction.currency !== "USD" || transaction.settlementAmountDopMinor) return 0;
   return getCardPaymentAmountForCurrency(transaction, "USD");
@@ -393,6 +395,7 @@ export interface CurrencyReportTotals {
   nonMonthlyPending: number;
   nonMonthlyUnfunded: number;
   cardPayments: number;
+  cardPaymentCashOutflow: number;
   savingsDeposits: number;
   savingsWithdrawals: number;
   bankFees: number;
@@ -510,6 +513,7 @@ export const calculateReportTotals = (
     nonMonthlyPending,
     nonMonthlyUnfunded,
     cardPayments: cardPaymentTotal,
+    cardPaymentCashOutflow,
     savingsDeposits,
     savingsWithdrawals,
     bankFees,

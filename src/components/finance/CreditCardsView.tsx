@@ -19,13 +19,12 @@ import {
   getCardSavingsCoverage,
   getFundBalance,
   getStatementRemaining,
-  getUsdPaymentEffectiveRate,
   latestStatements,
   minimumPaymentStatusLabel,
   statusLabel,
 } from "../../lib/financialCalculations";
 import { formatCurrency, minorToInput, parseMoneyToCents } from "../../lib/money";
-import { CASH_ACCOUNT_ID, calculateTransferFeeMinor, getActiveBankAccounts, getMoneyAccountSpendableBalance, isSelectableMoneyAccount, moneyAccountLabel } from "../../lib/moneyLedger";
+import { CASH_ACCOUNT_ID, calculateTransferFeeMinor, getAllActiveBankAccounts, isSelectableMoneyAccount } from "../../lib/moneyLedger";
 import {
   CheckboxField,
   CurrencyField,
@@ -45,7 +44,7 @@ export type AddCardTransaction = (
   date: string,
   description: string,
   savingsFundId?: string,
-  settlementAmountDopMinor?: number,
+  sourceSettlementMinor?: number,
   affectsCurrentBalance?: boolean,
   moneyAccountId?: MoneyAccountId,
   paymentMethod?: Exclude<PaymentMethod, "creditCard">,
@@ -213,7 +212,7 @@ function CardTransactionModal({
   const [type, setType] = useState<CardTransaction["type"]>(initialType);
   const [currency, setCurrency] = useState<Currency>("DOP");
   const [amount, setAmount] = useState("");
-  const [settlementDop, setSettlementDop] = useState("");
+  const [sourceSettlement, setSourceSettlement] = useState("");
   const [date, setDate] = useState(toLocalDateKey());
   const [description, setDescription] = useState(initialType === "payment" ? "Pago de tarjeta" : "");
   const [category, setCategory] = useState("");
@@ -221,38 +220,39 @@ function CardTransactionModal({
   const [includedInCurrentBalance, setIncludedInCurrentBalance] = useState(false);
   const [adjustmentDirection, setAdjustmentDirection] = useState<"increase" | "decrease">("increase");
   const [paymentMethod, setPaymentMethod] = useState<Exclude<PaymentMethod, "creditCard">>("bankTransfer");
-  const firstBankAccountId = getActiveBankAccounts(data)[0]?.id || "";
+  const firstBankAccountId = getAllActiveBankAccounts(data)[0]?.id || "";
   const [moneyAccountId, setMoneyAccountId] = useState<MoneyAccountId>(firstBankAccountId);
   const [addTransferFee, setAddTransferFee] = useState(false);
   const [transferFee, setTransferFee] = useState("");
   const [error, setError] = useState("");
   const [saving, setSaving] = useState(false);
 
-  const paymentSourceCurrency: Currency = type === "payment" && currency === "USD" ? "DOP" : currency;
+  const effectiveMoneyAccountId: MoneyAccountId = paymentMethod === "cash" ? CASH_ACCOUNT_ID : moneyAccountId;
+  const paymentSourceCurrency: Currency = includedInCurrentBalance ? "DOP" : data.moneyAccounts[effectiveMoneyAccountId]?.currency || "DOP";
+  const crossCurrency = currency !== paymentSourceCurrency;
   const funds = Object.values(data.savingsFunds)
-    .filter((fund) => fund.active && !fund.archivedAt && fund.currency === paymentSourceCurrency);
+    .filter((fund) => fund.active && !fund.archivedAt && fund.currency === paymentSourceCurrency && (!fund.moneyAccountId || fund.moneyAccountId === effectiveMoneyAccountId));
   const currentDebt = getCardCurrentDebt(data, card.id, currency);
   const parsedAmount = parseMoneyToCents(amount);
-  const parsedSettlementDop = parseMoneyToCents(settlementDop);
-  const effectiveRate = type === "payment" && currency === "USD" && parsedAmount && parsedSettlementDop
-    ? parsedSettlementDop / parsedAmount
+  const parsedSourceSettlement = parseMoneyToCents(sourceSettlement);
+  const effectiveRate = type === "payment" && crossCurrency && parsedAmount && parsedSourceSettlement
+    ? currency === "USD" ? parsedSourceSettlement / parsedAmount : parsedAmount / parsedSourceSettlement
     : null;
-  const effectiveMoneyAccountId: MoneyAccountId = paymentMethod === "cash" ? CASH_ACCOUNT_ID : moneyAccountId;
-  const cashAmountMinor = currency === "USD" ? parsedSettlementDop || 0 : parsedAmount || 0;
+  const cashAmountMinor = crossCurrency ? parsedSourceSettlement || 0 : parsedAmount || 0;
   const feeMinor = (paymentMethod === "bankTransfer" || paymentMethod === "debitCard") && addTransferFee ? parseMoneyToCents(transferFee) || 0 : 0;
-  const moneyReady = isSelectableMoneyAccount(data, effectiveMoneyAccountId, paymentMethod);
+  const moneyReady = isSelectableMoneyAccount(data, effectiveMoneyAccountId, paymentMethod, paymentSourceCurrency);
 
   const changeType = (nextType: CardTransaction["type"]) => {
     setType(nextType);
     setSavingsFundId("");
     if (nextType !== "payment") setIncludedInCurrentBalance(false);
-    if (nextType !== "payment") setSettlementDop("");
+    if (nextType !== "payment") setSourceSettlement("");
   };
 
   const changeCurrency = (nextCurrency: Currency) => {
     setCurrency(nextCurrency);
     setSavingsFundId("");
-    if (nextCurrency !== "USD") setSettlementDop("");
+    setSourceSettlement(""); setTransferFee(""); setAddTransferFee(false);
   };
 
   const submit = async (event: FormEvent) => {
@@ -269,14 +269,15 @@ function CardTransactionModal({
       setError("El pago no puede exceder la deuda pendiente.");
       return;
     }
-    if (type === "payment" && currency === "USD" && !parsedSettlementDop) {
-      setError("Escribe cuánto se pagó realmente en pesos dominicanos.");
+    if (type === "payment" && crossCurrency && !parsedSourceSettlement) {
+      setError(`Escribe cuánto se descontó realmente en ${paymentSourceCurrency}.`);
       return;
     }
     if (type === "payment" && !includedInCurrentBalance && !moneyReady) {
       setError(paymentMethod === "cash" ? "Configura primero tu saldo en Efectivo." : "Selecciona una cuenta bancaria activa.");
       return;
     }
+    if (type === "payment" && !includedInCurrentBalance && addTransferFee && (!Number.isSafeInteger(parseMoneyToCents(transferFee)) || feeMinor <= 0)) { setError("Escribe una comisión válida o desmarca la opción."); return; }
     const selectedFund = savingsFundId ? data.savingsFunds[savingsFundId] : undefined;
     const releasableSavings = selectedFund?.moneyAccountId === effectiveMoneyAccountId ? getFundBalance(data, selectedFund.id) : 0;
     // Insufficient balances are handled by the shared confirmation boundary.
@@ -295,7 +296,7 @@ function CardTransactionModal({
         date,
         description,
         type === "payment" ? savingsFundId || undefined : undefined,
-        type === "payment" && currency === "USD" ? parsedSettlementDop || undefined : undefined,
+        type === "payment" && crossCurrency ? parsedSourceSettlement || undefined : undefined,
         type === "payment" ? !includedInCurrentBalance : undefined,
         type === "payment" && !includedInCurrentBalance ? effectiveMoneyAccountId : undefined,
         type === "payment" && !includedInCurrentBalance ? paymentMethod : undefined,
@@ -325,36 +326,39 @@ function CardTransactionModal({
           <fieldset className="choice-field"><legend>Dirección del ajuste</legend><label><input type="radio" checked={adjustmentDirection === "increase"} onChange={() => setAdjustmentDirection("increase")} /> Aumentar deuda</label><label><input type="radio" checked={adjustmentDirection === "decrease"} onChange={() => setAdjustmentDirection("decrease")} /> Reducir deuda</label></fieldset>
         )}
         <MoneyField label={type === "payment" ? `Deuda que se pagará en ${currency}` : "Monto"} value={amount} onChange={setAmount} currency={currency} />
-        {type === "payment" && currency === "USD" && (
-          <>
-            <MoneyField label="Monto real pagado en pesos" value={settlementDop} onChange={setSettlementDop} currency="DOP" />
-            <p className="privacy-note">
-              {includedInCurrentBalance
-                ? "Se conservará la deuda actual en USD y no se volverá a registrar una salida en DOP."
-                : "La deuda se reducirá en USD y la salida de dinero quedará registrada en DOP."}
-              {effectiveRate && <> Tasa efectiva: <strong>RD${formatExchangeRate(effectiveRate)} por US$1</strong>.</>}
-            </p>
-          </>
-        )}
         <label className="field"><span>Fecha</span><input type="date" value={date} onChange={(event) => {
           const nextDate = event.target.value;
           setDate(nextDate);
           if (type === "payment") {
             const historical = nextDate <= card.openingDate;
             setIncludedInCurrentBalance(historical);
-            if (historical) setSavingsFundId("");
+            if (historical !== includedInCurrentBalance) { setSavingsFundId(""); setSourceSettlement(""); setAddTransferFee(false); setTransferFee(""); }
           }
         }} /></label>
         <label className="field"><span>Descripción</span><input value={description} onChange={(event) => setDescription(event.target.value)} /></label>
         {type === "charge" && <label className="field"><span>Categoría</span><select value={category} onChange={(event) => setCategory(event.target.value)} required><option value="">Seleccionar categoría</option>{EXPENSE_CATEGORIES.map((item) => <option value={item} key={item}>{item}</option>)}</select></label>}
         {type === "payment" && <CheckboxField checked={includedInCurrentBalance} onChange={(checked) => {
           setIncludedInCurrentBalance(checked);
-          if (checked) setSavingsFundId("");
+          setSavingsFundId(""); setSourceSettlement(""); setAddTransferFee(false); setTransferFee("");
         }} label="Este pago ya está incluido en la deuda actual" help="Úsalo para registrar un pago anterior al balance inicial. Contará para el pago mínimo, el historial y los reportes, pero no volverá a restarse de la deuda actual." />}
         {type === "payment" && !includedInCurrentBalance && (
-          <label className="field"><span>Origen del pago (opcional)</span><select value={savingsFundId} onChange={(event) => setSavingsFundId(event.target.value)}><option value="">Efectivo / banco</option>{funds.map((fund) => <option key={fund.id} value={fund.id}>{fund.name} · {fund.currency}</option>)}</select><small className="field-help">{currency === "USD" ? "Si eliges un fondo, se retirará el monto real pagado en DOP." : "Si eliges un fondo, el retiro y la liberación de cobertura se registran juntos."}</small></label>
+          <label className="field"><span>Origen del pago (opcional)</span><select value={savingsFundId} onChange={(event) => setSavingsFundId(event.target.value)}><option value="">Efectivo / banco</option>{funds.map((fund) => <option key={fund.id} value={fund.id}>{fund.name} · {fund.currency}</option>)}</select><small className="field-help">{"El fondo debe pertenecer a la cuenta y moneda de origen."}</small></label>
         )}
-        {type === "payment" && !includedInCurrentBalance && <><label className="field"><span>¿Cómo se pagó?</span><select value={paymentMethod} onChange={(event) => { const next = event.target.value as Exclude<PaymentMethod, "creditCard">; setPaymentMethod(next); if (next === "cash") setMoneyAccountId(CASH_ACCOUNT_ID); else if (!isSelectableMoneyAccount(data, moneyAccountId, next)) setMoneyAccountId(firstBankAccountId); if (next !== "bankTransfer" && next !== "debitCard") { setAddTransferFee(false); setTransferFee(""); } }}><option value="bankTransfer">Transferencia bancaria</option><option value="debitCard">Tarjeta de débito</option><option value="cash">Efectivo</option></select></label><MoneyAccountField data={data} method={paymentMethod} value={effectiveMoneyAccountId} onChange={setMoneyAccountId} label="Cuenta de origen" />{(paymentMethod === "bankTransfer" || paymentMethod === "debitCard") && <><CheckboxField checked={addTransferFee} onChange={(checked) => { setAddTransferFee(checked); setTransferFee(checked ? minorToInput(calculateTransferFeeMinor(cashAmountMinor, data.settings.transferFeeRatePercent)) : ""); }} label="Agregar comisión bancaria (incluye pago prioritario)" help={`Calcula ${data.settings.transferFeeRatePercent}% automáticamente; puedes editarla.`} />{addTransferFee && <MoneyField label="Comisión bancaria" value={transferFee} onChange={setTransferFee} currency="DOP" />}</>}</>}
+        {type === "payment" && !includedInCurrentBalance && <><label className="field"><span>¿Cómo se pagó?</span><select value={paymentMethod} onChange={(event) => { const next = event.target.value as Exclude<PaymentMethod, "creditCard">; setPaymentMethod(next); setSourceSettlement(""); setSavingsFundId(""); setAddTransferFee(false); setTransferFee(""); if (next === "cash") setMoneyAccountId(CASH_ACCOUNT_ID); else if (!isSelectableMoneyAccount(data, moneyAccountId, next, data.moneyAccounts[moneyAccountId]?.currency || "DOP")) setMoneyAccountId(firstBankAccountId); if (next !== "bankTransfer" && next !== "debitCard") { setAddTransferFee(false); setTransferFee(""); } }}><option value="bankTransfer">Transferencia bancaria</option><option value="debitCard">Tarjeta de débito</option><option value="cash">Efectivo</option></select></label><MoneyAccountField data={data} method={paymentMethod} value={effectiveMoneyAccountId} onChange={id => { setMoneyAccountId(id); setSourceSettlement(""); setSavingsFundId(""); setAddTransferFee(false); setTransferFee(""); }} label="Cuenta de origen" allowCrossCurrency /></>}
+        {type === "payment" && crossCurrency && (
+          <>
+            <MoneyField label={`Monto real descontado en ${paymentSourceCurrency}`} value={sourceSettlement} onChange={setSourceSettlement} currency={paymentSourceCurrency} />
+            <p className="privacy-note">
+              {includedInCurrentBalance
+                ? "No se volverá a registrar una salida de dinero."
+                : `La deuda se reducirá en ${currency} y la salida se registrará en ${paymentSourceCurrency}.`}
+              {effectiveRate && <> Tasa efectiva: <strong>RD${formatExchangeRate(effectiveRate)} por US$1</strong>.</>}
+            </p>
+          </>
+        )}
+
+        {type === "payment" && !includedInCurrentBalance && (paymentMethod === "bankTransfer" || paymentMethod === "debitCard") && <><CheckboxField checked={addTransferFee} onChange={(checked) => { setAddTransferFee(checked); setTransferFee(checked ? minorToInput(calculateTransferFeeMinor(cashAmountMinor, data.settings.transferFeeRatePercent)) : ""); }} label="Agregar comisión bancaria (incluye pago prioritario)" help={`Calcula ${data.settings.transferFeeRatePercent}% automáticamente; puedes editarla.`} />{addTransferFee && <MoneyField label="Comisión bancaria" value={transferFee} onChange={setTransferFee} currency={paymentSourceCurrency} />}</>}
+        {type === "payment" && !includedInCurrentBalance && <div className="form-summary"><span>Total descontado de la cuenta</span><strong>{formatCurrency(cashAmountMinor + feeMinor, paymentSourceCurrency)}</strong></div>}
         {error && <p className="form-error">{error}</p>}
         <div className="modal-actions">
           <button type="button" className="button button-secondary" onClick={onClose}>Cancelar</button>

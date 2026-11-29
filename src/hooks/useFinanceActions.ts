@@ -1622,7 +1622,7 @@ export const createFinanceActions = ({ data, user, commitUpdates }: ActionDepend
     transactionDate: string,
     description: string,
     savingsFundId?: string,
-    settlementAmountDopMinor?: number,
+    sourceSettlementMinor?: number,
     affectsCurrentBalance = true,
     moneyAccountId?: MoneyAccountId,
     paymentMethod: Exclude<PaymentMethod, "creditCard"> = "bankTransfer",
@@ -1634,24 +1634,30 @@ export const createFinanceActions = ({ data, user, commitUpdates }: ActionDepend
     if (type === "charge" && !card.active) throw new Error("La tarjeta está inactiva.");
     if (type === "charge" && !category?.trim()) throw new Error("Selecciona una categoría para la compra o cargo.");
     if (amountMinor <= 0 && type !== "adjustment") throw new Error("El monto debe ser mayor que cero.");
+    const sourceCurrency: Currency = affectsCurrentBalance && moneyAccountId
+      ? data.moneyAccounts[moneyAccountId]?.currency || "DOP" : "DOP";
+    const crossCurrency = sourceCurrency !== currency;
+    const paymentCashAmount = type === "payment"
+      ? crossCurrency ? sourceSettlementMinor || 0 : amountMinor : 0;
     if (type === "payment") {
+      if (!Number.isSafeInteger(amountMinor) || !Number.isSafeInteger(transferFeeMinor) || transferFeeMinor < 0) throw new Error("Revisa el monto y la comisión.");
       if (affectsCurrentBalance) {
         const currentDebt = getCardCurrentDebt(data, cardId, currency);
         if (currentDebt <= 0) throw new Error(`La tarjeta no tiene deuda pendiente en ${currency}.`);
         if (amountMinor > currentDebt) throw new Error("El pago no puede exceder la deuda pendiente. Para corregir el balance, registra un ajuste.");
       }
-      if (currency === "USD" && (!settlementAmountDopMinor || settlementAmountDopMinor <= 0)) {
-        throw new Error("Escribe el monto real pagado en pesos dominicanos.");
+      if (crossCurrency && (!Number.isSafeInteger(sourceSettlementMinor) || paymentCashAmount <= 0)) {
+        throw new Error(`Escribe el monto real descontado en ${sourceCurrency}.`);
       }
       if (!affectsCurrentBalance && savingsFundId) {
         throw new Error("Un pago ya incluido en la deuda actual no puede retirar dinero de ahorros otra vez.");
       }
       if (affectsCurrentBalance) {
         if (!moneyAccountId) throw new Error("Selecciona de dónde salió el dinero.");
-        if (!isSelectableMoneyAccount(data, moneyAccountId, paymentMethod)) {
+        if (!isSelectableMoneyAccount(data, moneyAccountId, paymentMethod, sourceCurrency)) {
           throw new Error(paymentMethod === "cash" ? "Configura primero tu saldo en Efectivo." : "Selecciona una cuenta bancaria activa.");
         }
-        const cashAmount = currency === "USD" ? Math.abs(settlementAmountDopMinor || 0) : Math.abs(amountMinor);
+        const cashAmount = paymentCashAmount;
         const fee = (paymentMethod === "bankTransfer" || paymentMethod === "debitCard") ? Math.max(0, Math.round(transferFeeMinor)) : 0;
         const selectedFund = savingsFundId ? data.savingsFunds[savingsFundId] : undefined;
         if (hasUnifiedSavingsAccounts(data) && selectedFund && selectedFund.moneyAccountId !== moneyAccountId) {
@@ -1664,9 +1670,6 @@ export const createFinanceActions = ({ data, user, commitUpdates }: ActionDepend
       }
     }
     const id = createId();
-    const paymentCashAmount = type === "payment"
-      ? currency === "USD" ? Math.abs(settlementAmountDopMinor || 0) : Math.abs(amountMinor)
-      : 0;
     const normalizedFee = type === "payment" && affectsCurrentBalance && (paymentMethod === "bankTransfer" || paymentMethod === "debitCard")
       ? Math.max(0, Math.round(transferFeeMinor))
       : 0;
@@ -1677,9 +1680,8 @@ export const createFinanceActions = ({ data, user, commitUpdates }: ActionDepend
       currency,
       type,
       amountMinor,
-      settlementAmountDopMinor: type === "payment" && currency === "USD"
-        ? settlementAmountDopMinor
-        : undefined,
+      settlementAmountDopMinor: type === "payment" && currency === "USD" && sourceCurrency === "DOP" ? paymentCashAmount : undefined,
+      settlementAmountUsdMinor: type === "payment" && currency === "DOP" && sourceCurrency === "USD" ? paymentCashAmount : undefined,
       affectsCurrentBalance: type === "payment" ? affectsCurrentBalance : undefined,
       transactionDate,
       description: description.trim(),
@@ -1699,7 +1701,7 @@ export const createFinanceActions = ({ data, user, commitUpdates }: ActionDepend
         direction: "out",
         type: "cardPayment",
         amountMinor: paymentCashAmount,
-        currency: "DOP",
+        currency: sourceCurrency,
         transactionDate,
         description: description.trim(),
         linkedCardTransactionId: id,
@@ -1714,7 +1716,7 @@ export const createFinanceActions = ({ data, user, commitUpdates }: ActionDepend
           direction: "out",
           type: "fee",
           amountMinor: normalizedFee,
-          currency: "DOP",
+          currency: sourceCurrency,
           transactionDate,
           description: `Comisión por transferencia · ${description.trim()}`,
           linkedCardTransactionId: id,
@@ -1726,10 +1728,8 @@ export const createFinanceActions = ({ data, user, commitUpdates }: ActionDepend
     }
     if (type === "payment" && savingsFundId) {
       const fund = data.savingsFunds[savingsFundId];
-      const paymentCurrency: Currency = currency === "USD" ? "DOP" : currency;
-      const paymentAmountMinor = currency === "USD"
-        ? Math.abs(settlementAmountDopMinor || 0)
-        : Math.abs(amountMinor);
+      const paymentCurrency = sourceCurrency;
+      const paymentAmountMinor = paymentCashAmount;
       if (!fund?.active || fund.currency !== paymentCurrency) {
         throw new Error(`Selecciona un fondo activo en ${paymentCurrency}.`);
       }

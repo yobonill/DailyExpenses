@@ -51,6 +51,10 @@ export const getActiveBankAccounts = (data: FinancialData, currency: Currency = 
     && account.active
     && Boolean(account.bankId && data.banks[account.bankId]?.active));
 
+/** Opt-in for operations that explicitly record both currencies. */
+export const getAllActiveBankAccounts = (data: FinancialData): MoneyAccount[] =>
+  getBankAccounts(data).filter(account => isSelectableMoneyAccount(data, account.id, "bankTransfer", account.currency));
+
 export const getCashAccount = (data: FinancialData): MoneyAccount | undefined =>
   data.moneyAccounts[CASH_ACCOUNT_ID];
 

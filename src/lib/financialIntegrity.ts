@@ -149,6 +149,7 @@ export const isFinanciallyConsistent = (candidate: FinancialData): boolean => {
         || transaction.currency !== "USD"
         || transaction.amountMinor <= 0
         || transaction.settlementAmountDopMinor <= 0)) return false;
+    if (transaction.settlementAmountUsdMinor !== undefined && (transaction.type !== "payment" || transaction.currency !== "DOP" || transaction.amountMinor <= 0 || !Number.isSafeInteger(transaction.settlementAmountUsdMinor) || transaction.settlementAmountUsdMinor <= 0)) return false;
     if (transaction.linkedPurchaseGoalId) {
       const goal = candidate.purchaseGoals[transaction.linkedPurchaseGoalId];
       if (!goal || goal.currency !== transaction.currency) return false;
