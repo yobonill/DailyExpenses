@@ -182,3 +182,26 @@ describe("account history corrections",()=>{
   await expect(buildHistoryUpdates(d,[],user,scope,{...input(d),kind:"transfer",toAccountId:"b"})).rejects.toThrow();
  });
 });
+
+describe("history FX transfers",()=>{
+ it.each(["USD","DOP"] as const)("creates, edits and reverses a transfer from %s with a source-currency fee",async(currency)=>{
+  let d=fixture();d.moneyAccounts.a.currency=currency;d.moneyAccounts.b.currency=currency==="USD"?"DOP":"USD";
+  const sent=currency==="USD"?1200:75000,received=currency==="USD"?75000:1200;
+  // A stale history scope currency must never override the actual source account.
+  d=commit(d,await buildHistoryUpdates(d,[],user,scope,{...input(d),kind:"transfer",currency:d.moneyAccounts.b.currency,amountMinor:sent,receivedMinor:received,toAccountId:"b",feeMinor:100}));
+  expect(getMoneyAccountBalance(d,"a")).toBe(1000000-sent-100);expect(getMoneyAccountBalance(d,"b")).toBe(1000000+received);
+  expect(Object.values(d.moneyTransactions).find(t=>t.type==="fee")?.currency).toBe(currency);
+  const target={source:"moneyTransaction" as const,sourceId:Object.values(d.moneyTransactions).find(t=>t.type==="transfer"&&t.direction==="in")!.id};
+  const edit=historyInput(d,[],scope,target);expect(edit.receivedMinor).toBe(received);expect(edit.currency).toBe(currency);
+  d=commit(d,await buildHistoryUpdates(d,[],user,scope,{...edit,feeMinor:200},target));
+  expect(getMoneyAccountBalance(d,"a")).toBe(1000000-sent-200);
+  const current={source:"moneyTransaction" as const,sourceId:Object.values(d.moneyTransactions).find(t=>t.type==="transfer"&&t.direction==="in"&&!t.reversedAt)!.id};
+  d=commit(d,await buildHistoryUpdates(d,[],user,scope,historyInput(d,[],scope,current),current,true));
+  expect(getMoneyAccountBalance(d,"a")).toBe(1000000);expect(getMoneyAccountBalance(d,"b")).toBe(1000000);
+ });
+ it("rejects missing received amount without changing records",async()=>{
+  const d=fixture();d.moneyAccounts.a.currency="USD";
+  await expect(buildHistoryUpdates(d,[],user,scope,{...input(d),kind:"transfer",toAccountId:"b"})).rejects.toThrow("monto recibido");
+  expect(Object.keys(d.moneyTransactions)).toHaveLength(0);
+ });
+});

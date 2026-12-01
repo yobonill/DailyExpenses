@@ -1,0 +1,13 @@
+Daily Expenses 2.7.2 — Corrección de transferencias desde el historial
+Base: APP-DailyExpenses.zip (HEAD e257a0f) + ambos parches anteriores (2.7.0 y 2.7.1).
+Este ZIP es incremental, no una copia completa del repositorio. Aplicar sobre 2.7.1.
+Preferir `git apply --check cambios_2.7.2.patch` y luego `git apply cambios_2.7.2.patch`.
+Si hay diferencias locales, integrar manualmente, no sobrescribir archivos a ciegas.
+
+Cambios: origen y destino determinan monedas; ambos montos reales para USD/DOP; tasa informativa; comisión en moneda de origen; validación compartida por ambos formularios; crear/corregir/anular desde historial; versión 2.7.2 y caché v28.
+No se modifica esquema, datos históricos, cierres ni reglas Firebase. Los controles de períodos cerrados permanecen activos.
+
+Validación: 5 comprobaciones directas del helper; pruebas de integración local con servicios reales (React sustituido por stub, sin Firebase): USD→DOP y DOP→USD, creación, edición, reversión y rechazo de monto recibido faltante. Sintaxis TS comprobada. Se agregaron pruebas Vitest para historial; no ejecutadas por falta de dependencias (npm ci --offline ENOTCACHED). Compilación completa y prueba de navegador/Firebase pendientes.
+
+Auditoría parcial: pagos de tarjeta conservan soporte de 2.7.1; gastos diarios y su edición/clasificación siguen restringidos a DOP para pagos bancarios; obligaciones mensuales/no mensuales y préstamos conservan liquidación bancaria DOP; metas de compra también. No se amplió su modelo contable en esta entrega. Fondos y reservas mantienen sus restricciones de moneda. No se corrigió el rechazo cronológico de deuda de tarjeta reportado anteriormente (requiere datos reales).
+Commit sugerido: fix: unify cross-currency account transfers in history

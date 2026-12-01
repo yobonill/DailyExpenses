@@ -1,3 +1,4 @@
+import { resolveTransferAmounts } from "../lib/transferAmounts";
 import { useMemo } from "react";
 import { validatePastDate } from "../lib/financialReview";
 import type { AppUserDefinition } from "../config/appUsers";
@@ -1990,16 +1991,16 @@ export const createFinanceActions = ({ data, user, commitUpdates }: ActionDepend
     if (fromAccountId === toAccountId) throw new Error("Selecciona cuentas diferentes.");
     const fromAccount = data.moneyAccounts[fromAccountId];
     const toAccount = data.moneyAccounts[toAccountId];
-    if (!fromAccount || !toAccount || fromAccount.archivedAt || toAccount.archivedAt) throw new Error("Selecciona cuentas disponibles.");
+    if (!fromAccount || !toAccount || !fromAccount.active || !toAccount.active || fromAccount.archivedAt || toAccount.archivedAt) throw new Error("Selecciona cuentas activas disponibles.");
     const crossCurrency = fromAccount.currency !== toAccount.currency;
     if (crossCurrency && fromAccountId === LEGACY_BANK_ACCOUNT_ID) throw new Error("Distribuye el saldo anterior en su moneda original.");
-    const received = crossCurrency ? receivedMinor : amountMinor;
-    if (!Number.isSafeInteger(received) || (received ?? 0) <= 0 || !Number.isSafeInteger(amountMinor) || !Number.isSafeInteger(feeMinor) || feeMinor < 0) throw new Error("Revisa los montos y la comisión.");
+    const amounts = resolveTransferAmounts(fromAccount.currency, toAccount.currency, amountMinor, receivedMinor, feeMinor);
+    const received = amounts.received;
     if (transactionDate < fromAccount.openingDate || transactionDate < toAccount.openingDate) throw new Error("La fecha es anterior al saldo inicial de una cuenta.");
     if (toAccount.id === LEGACY_BANK_ACCOUNT_ID) throw new Error("El saldo bancario anterior solo puede usarse como origen.");
-    const amount = Math.round(amountMinor);
-    const fee = fromAccount.kind === "bank" ? Math.max(0, Math.round(feeMinor)) : 0;
-    if (amount <= 0) throw new Error("El monto debe ser mayor que cero.");
+    const amount = amounts.sent;
+    if (fromAccount.kind !== "bank" && amounts.fee !== 0) throw new Error("Una comisión bancaria requiere una cuenta bancaria de origen.");
+    const fee = amounts.fee;
     if (amount + fee > getMoneyAccountSpendableBalance(data, fromAccountId)) throw new Error("El origen no tiene suficiente disponible sin apartar.");
     const transferId = createId();
     const outId = createId();

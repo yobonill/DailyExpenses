@@ -139,7 +139,7 @@ export async function buildHistoryUpdates(data: FinancialData, expenses: Expense
     } else if(t.transferId) {
       const pair=Object.values(data.moneyTransactions).filter(x=>x.transferId===t.transferId&&!x.reversedAt);
       for(const x of pair) await capture({[`moneyTransactions/${x.id}`]:{...x,reversedAt:now,...meta(x)}});
-      if(!remove) {requireAccount(); await actions().transferMoney(input.accountId,input.toAccountId,input.amountMinor,input.date,input.feeMinor,input.notes,input.receivedMinor);}
+      if(!remove) {await actions().transferMoney(input.accountId,input.toAccountId,input.amountMinor,input.date,input.feeMinor,input.notes,input.receivedMinor);}
     } else {
       if(t.type!=="adjustment") throw new Error("No se encontró la operación original vinculada.");
       if(!remove) requireAccount();
@@ -167,7 +167,7 @@ export async function buildHistoryUpdates(data: FinancialData, expenses: Expense
     const id=Object.keys(updates).find(p=>p.startsWith("incomeOccurrences/"))!.split("/")[1];
     await actions().receiveIncome(id,input.amountMinor,input.date,input.accountId);
   } else if(input.kind === "transfer") {
-    requireAccount(); await actions().transferMoney(input.accountId,input.toAccountId,input.amountMinor,input.date,input.feeMinor,input.notes,input.receivedMinor);
+    await actions().transferMoney(input.accountId,input.toAccountId,input.amountMinor,input.date,input.feeMinor,input.notes,input.receivedMinor);
   } else if(input.kind === "fee" || input.kind === "adjustment") {
     requireAccount(); const id=createId();
     await capture({[`moneyTransactions/${id}`]:{id,accountId:input.accountId,currency:input.currency,type:input.kind,direction:input.kind==="fee"?"out":input.direction,amountMinor:Math.abs(input.amountMinor),transactionDate:input.date,description:input.name,notes:input.notes,...meta()}});

@@ -1,3 +1,4 @@
+import { transferRate } from "../../lib/transferAmounts";
 import { AccountHistory } from "./AccountHistory";
 import { useEffect, useMemo, useState, type FormEvent } from "react";
 import type { BankInput, MoneyAccountInput } from "../../hooks/useFinanceActions";
@@ -168,20 +169,21 @@ function TransferModal({ data, legacyOnly = false, onSave, onClose }: {
   const [date, setDate] = useState(toLocalDateKey());
   const [includeFee, setIncludeFee] = useState(false);
   const parsedAmount = parseMoneyToCents(amount) || 0;
+  const rate = source && destination ? transferRate(source.currency, destination.currency, parsedAmount, receivedMinor) : undefined;
   const automaticFee = calculateTransferFeeMinor(parsedAmount, data.settings.transferFeeRatePercent);
   const [manualFee, setManualFee] = useState("");
-  const fee = includeFee ? parseMoneyToCents(manualFee) ?? automaticFee : 0;
+  const fee = !includeFee ? 0 : /^0+([.,]0{1,2})?$/.test(manualFee.trim()) ? 0 : parseMoneyToCents(manualFee) ?? (manualFee.trim() ? NaN : automaticFee);
   const [notes, setNotes] = useState(legacyOnly ? "Distribución del saldo bancario anterior" : "");
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
   const toggleFee = (checked: boolean) => { setIncludeFee(checked); setManualFee(checked ? minorToInput(automaticFee) : ""); };
-  const submit = async (event: FormEvent) => { event.preventDefault(); if (!parsedAmount || !receivedMinor || !from || !to) return setError("Selecciona origen, destino y un monto válido."); setSaving(true); setError(""); try { await onSave(from, to, parsedAmount, date, fee, notes, receivedMinor); onClose(); } catch (reason) { setError(reason instanceof Error ? reason.message : "No se pudo mover el dinero."); } finally { setSaving(false); } };
+  const submit = async (event: FormEvent) => { event.preventDefault(); if (!parsedAmount || !receivedMinor || !from || !to || !Number.isSafeInteger(fee)) return setError("Selecciona origen, destino y montos válidos, incluida la comisión."); setSaving(true); setError(""); try { await onSave(from, to, parsedAmount, date, fee, notes, receivedMinor); onClose(); } catch (reason) { setError(reason instanceof Error ? reason.message : "No se pudo mover el dinero."); } finally { setSaving(false); } };
   return <Modal title={legacyOnly ? "Distribuir saldo anterior" : "Mover dinero"} onClose={onClose} confirmClose><form className="form-grid" onSubmit={submit}>
-    <label className="field"><span>Desde</span><select value={from} disabled={legacyOnly} onChange={(event) => { const next = event.target.value; const nextCurrency = data.moneyAccounts[next]?.currency; setFrom(next); setReceived(""); setTo((availableAccounts.find((account) => account.id !== next && account.currency === nextCurrency) || availableAccounts.find((account) => account.id !== next))?.id || ""); setIncludeFee(false); setManualFee(""); }}>{sources.map((account) => <option key={account.id} value={account.id}>{moneyAccountLabel(account.id, data)} · {account.currency}</option>)}</select></label>
+    <label className="field"><span>Desde</span><select value={from} disabled={legacyOnly} onChange={(event) => { const next = event.target.value; const nextCurrency = data.moneyAccounts[next]?.currency; setFrom(next); if (nextCurrency !== source?.currency) setAmount(""); setReceived(""); setTo((availableAccounts.find((account) => account.id !== next && account.currency === nextCurrency) || availableAccounts.find((account) => account.id !== next))?.id || ""); setIncludeFee(false); setManualFee(""); }}>{sources.map((account) => <option key={account.id} value={account.id}>{moneyAccountLabel(account.id, data)} · {account.currency}</option>)}</select></label>
     <label className="field"><span>Hacia</span><select value={to} onChange={(event) => { setTo(event.target.value); setReceived(""); }}><option value="">Seleccionar cuenta</option>{destinations.map((account) => <option key={account.id} value={account.id}>{moneyAccountLabel(account.id, data)} · {account.currency}</option>)}</select></label>
     {source && <div className="form-summary"><span>{hasUnifiedSavingsAccounts(data) ? "Disponible sin apartar" : "Disponible en origen"}</span><strong>{formatCurrency(getMoneyAccountSpendableBalance(data, source.id), source.currency)}</strong></div>}
     <MoneyField label="Monto enviado" value={amount} onChange={setAmount} currency={source?.currency || "DOP"} />
-    {crossCurrency && destination && <><MoneyField label="Monto realmente recibido" value={received} onChange={setReceived} currency={destination.currency} />{parsedAmount > 0 && receivedMinor > 0 && <p>Tasa efectiva: RD${(source?.currency === "USD" ? receivedMinor / parsedAmount : parsedAmount / receivedMinor).toFixed(4)} por USD</p>}</>}
+    {crossCurrency && destination && <><MoneyField label="Monto realmente recibido" value={received} onChange={setReceived} currency={destination.currency} />{rate !== undefined && <p>Tasa efectiva: RD${rate.toFixed(4)} por USD</p>}</>}
     <label className="field"><span>Fecha</span><input type="date" value={date} onChange={(event) => setDate(event.target.value)} /></label>
     {!legacyOnly && source?.kind === "bank" && <><CheckboxField checked={includeFee} onChange={toggleFee} label="Agregar comisión bancaria (incluye pago prioritario)" help={`Calcula ${data.settings.transferFeeRatePercent}% y permite editar el resultado.`} />{includeFee && <MoneyField label="Comisión" value={manualFee} onChange={setManualFee} currency={source.currency} required={false} />}</>}
     {source && <div className="form-summary"><span>Total descontado</span><strong>{formatCurrency(parsedAmount + fee, source.currency)}</strong></div>}

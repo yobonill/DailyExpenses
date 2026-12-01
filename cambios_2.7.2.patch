@@ -1,0 +1,241 @@
+diff --git a/package-lock.json b/package-lock.json
+--- a/package-lock.json
++++ b/package-lock.json
+@@ -1,12 +1,12 @@
+ {
+   "name": "daily-expenses-handler",
+-  "version": "2.7.1",
++  "version": "2.7.2",
+   "lockfileVersion": 3,
+   "requires": true,
+   "packages": {
+     "": {
+       "name": "daily-expenses-handler",
+-      "version": "2.7.1",
++      "version": "2.7.2",
+       "dependencies": {
+         "exceljs": "^4.4.0",
+         "firebase": "^12.17.0",
+diff --git a/package.json b/package.json
+--- a/package.json
++++ b/package.json
+@@ -1,7 +1,7 @@
+ {
+   "name": "daily-expenses-handler",
+   "private": true,
+-  "version": "2.7.1",
++  "version": "2.7.2",
+   "type": "module",
+   "scripts": {
+     "dev": "vite",
+diff --git a/public/sw.js b/public/sw.js
+--- a/public/sw.js
++++ b/public/sw.js
+@@ -1,5 +1,5 @@
+ const CACHE_PREFIX = "daily-expenses-budget-shell-";
+-const CACHE_NAME = `${CACHE_PREFIX}v27`;
++const CACHE_NAME = `${CACHE_PREFIX}v28`;
+ const APP_ROOT = self.registration.scope;
+ const INDEX_URL = new URL("index.html", APP_ROOT).toString();
+ const STATIC_SHELL_URLS = [
+diff --git a/src/components/finance/AccountHistory.tsx b/src/components/finance/AccountHistory.tsx
+--- a/src/components/finance/AccountHistory.tsx
++++ b/src/components/finance/AccountHistory.tsx
+@@ -1,3 +1,4 @@
++import { transferRate } from "../../lib/transferAmounts";
+ import { historyCycleMonths, movementCycleBounds, cycleStatus, assertMovementCycleDate } from "../../lib/historyCycles";
+ import { createContext, useContext, useMemo, useRef, useState, type ReactNode } from "react";
+ import type { FinancialData, Currency } from "../../models/finance";
+@@ -114,8 +115,12 @@
+   const accounts=Object.values(data.moneyAccounts).filter(a=>!a.archivedAt&&(a.active||a.id===input.accountId)).sort((a,b)=>compareMoneyAccounts(data,a,b));
+   const isCardPayment = input.kind === "cardPayment" || (isCard && input.kind === "payment");
+   const sourceCurrency = data.moneyAccounts[input.accountId]?.currency || "DOP";
++  const isTransfer = input.kind === "transfer";
++  const destination = data.moneyAccounts[input.toAccountId];
++  const crossTransfer = isTransfer && !!destination && sourceCurrency !== destination.currency;
++  const rate = crossTransfer && destination ? transferRate(sourceCurrency, destination.currency, input.amountMinor, input.receivedMinor ?? 0) : undefined;
+   const historical=resolved?.source==="expense"?expenses.find(e=>e.id===resolved.sourceId)?.includedInOpeningBalance:resolved?.source==="payment"?data.payments[resolved.sourceId]?.historical:resolved?.source==="cardTransaction"?data.cardTransactions[resolved.sourceId]?.affectsCurrentBalance===false:false;
+-  const build=async()=>{setError("");setBusy(true);try{const patch=await buildHistoryUpdates(data,expenses,user,scope,input,target,remove);setPreview(patch);setBase(data);}catch(e){setError(e instanceof Error?e.message:"No se pudo preparar.");}finally{setBusy(false);}};
++  const build=async()=>{setError("");setBusy(true);try{const patch=await buildHistoryUpdates(data,expenses,user,scope,isTransfer?{...input,currency:sourceCurrency}:input,target,remove);setPreview(patch);setBase(data);}catch(e){setError(e instanceof Error?e.message:"No se pudo preparar.");}finally{setBusy(false);}};
+   const save=async()=>{if(!preview)return;setError(""); if(base!==data){setPreview(null);setError("Los datos cambiaron. Revisa nuevamente la vista previa.");return;}setBusy(true);try{assertMovementCycleDate(data,input.cycleMonth,input.date);assertOpenHistoryUpdates(data,preview);await onCommit(preview);onClose();}catch(e){setError(e instanceof Error?e.message:"No se pudo guardar.");}finally{setBusy(false);}};
+   const after=preview?applyFinancialUpdates(data,preview):data;
+   const changes=balancesAt(data,toLocalDateKey()).flatMap(b=>{const a=balancesAt(after,toLocalDateKey()).find(x=>x.key===b.key);return a&&(a.calculatedMinor!==b.calculatedMinor||a.reservedMinor!==b.reservedMinor)?[`${b.name}: ${formatCurrency(b.calculatedMinor,b.currency)} → ${formatCurrency(a.calculatedMinor,b.currency)} (apartado: ${formatCurrency(b.reservedMinor,b.currency)} → ${formatCurrency(a.reservedMinor,b.currency)})`]:[];});
+@@ -128,22 +133,25 @@
+       <label className="field"><span>Ciclo</span><select required value={openMonths.includes(input.cycleMonth)?input.cycleMonth:""} onChange={e=>{const cycleMonth=e.target.value,bounds=movementCycleBounds(data,cycleMonth);setInput(x=>({...x,cycleMonth,date:bounds&&x.date>=bounds.startDateKey&&x.date<=bounds.endDateKey?x.date:""}));}}><option value="" disabled>Seleccionar ciclo abierto</option>{openMonths.map(m=><option key={m} value={m}>{formatMonthTitle(m)} · {formatBudgetCycleRange(m)}</option>)}</select></label>
+       <label className="field"><span>Fecha del movimiento</span><input type="date" required disabled={!dateBounds} min={dateBounds?.startDateKey} max={dateBounds?.endDateKey} value={input.date} onChange={e=>set("date",e.target.value)}/><small>{dateBounds?`Fechas disponibles: ${dateBounds.startDateKey} al ${dateBounds.endDateKey}`:"No hay fechas abiertas en este ciclo."}</small></label>
+ 
+-      {!target&&<label className="field"><span>Tipo de movimiento</span><select value={input.kind} onChange={e=>set("kind",e.target.value)}>{(scope.kind==="card"?[["charge","Cargo / compra"],["payment","Pago de tarjeta"],["credit","Devolución / cashback"],["adjustment","Ajuste de deuda (diferencia)"]]:scope.kind==="loan"?[["loanPayment","Pago de préstamo"],["adjustment","Ajuste de capital (diferencia)"]]:[["expense","Gasto"],["income","Ingreso"],["transfer","Transferencia entre cuentas"],["cardPayment","Pago de tarjeta"],["fee","Comisión / impuesto bancario"],["adjustment","Ajuste de saldo (diferencia)"]]).map(([v,l])=><option value={v} key={v}>{l}</option>)}</select></label>}
++      {!target&&<label className="field"><span>Tipo de movimiento</span><select value={input.kind} onChange={e=>{const kind=e.target.value;setInput(x=>({...x,kind,currency:kind==="transfer"?sourceCurrency:x.currency,method:kind==="transfer"?(data.moneyAccounts[x.accountId]?.kind==="cash"?"cash":"bankTransfer"):x.method,amountMinor:0,feeMinor:0,receivedMinor:undefined,settlementMinor:0}));}}>{(scope.kind==="card"?[["charge","Cargo / compra"],["payment","Pago de tarjeta"],["credit","Devolución / cashback"],["adjustment","Ajuste de deuda (diferencia)"]]:scope.kind==="loan"?[["loanPayment","Pago de préstamo"],["adjustment","Ajuste de capital (diferencia)"]]:[["expense","Gasto"],["income","Ingreso"],["transfer","Transferencia entre cuentas"],["cardPayment","Pago de tarjeta"],["fee","Comisión / impuesto bancario"],["adjustment","Ajuste de saldo (diferencia)"]]).map(([v,l])=><option value={v} key={v}>{l}</option>)}</select></label>}
+       {historical&&<p className="form-warning">Movimiento ya incluido en el saldo inicial: la corrección conservará ese tratamiento para evitar contabilizarlo dos veces.</p>}
+ 
+       <label className="field"><span>Descripción</span><input required value={input.name} onChange={e=>set("name",e.target.value)}/></label>
+       {isCard&&<label className="field"><span>Moneda</span><select value={input.currency} onChange={e=>setInput(x=>({...x,currency:e.target.value as Currency,settlementMinor:0}))}><option>DOP</option><option>USD</option></select></label>}
+-      {money("amountMinor",input.kind==="adjustment"?isCard||isLoanAdjustment?"Diferencia (+ aumenta deuda, − reduce)":"Diferencia de saldo":"Monto total")}
++      {!isTransfer&&money("amountMinor",input.kind==="adjustment"?isCard||isLoanAdjustment?"Diferencia (+ aumenta deuda, − reduce)":"Diferencia de saldo":"Monto total")}
+       {input.kind==="expense"&&<label className="field"><span>Cantidad</span><input type="number" min="1" step="1" value={input.quantity} onChange={e=>set("quantity",Number(e.target.value))}/></label>}
+       <label className="field"><span>Categoría</span><select value={input.category} onChange={e=>set("category",e.target.value)}>{[...new Set([...EXPENSE_CATEGORIES,input.category])].map(c=><option key={c}>{c}</option>)}</select></label>
+       {(resolved?.source==="payment"||input.kind==="expense")&&<label className="field"><span>Forma de pago</span><select value={input.method} onChange={e=>{const method=e.target.value as HistoryInput["method"];setInput(x=>({...x,method,accountId:method==="cash"?"cash":method!=="creditCard"&&(x.accountId==="cash"||!x.accountId)?getActiveBankAccounts(data,x.currency)[0]?.id||"":x.accountId}));}}><option value="cash">Efectivo</option><option value="debitCard">Débito</option><option value="bankTransfer">Transferencia</option>{input.kind!=="loanPayment"&&<option value="creditCard">Tarjeta de crédito</option>}</select></label>}
+       {input.method==="creditCard"&&resolved?.source==="payment"&&<label className="field"><span>Tarjeta</span><select required value={input.cardId} onChange={e=>set("cardId",e.target.value)}><option value="">Seleccionar tarjeta</option>{Object.values(data.creditCards).filter(c=>!c.archivedAt).map(c=><option key={c.id} value={c.id}>{c.name}</option>)}</select></label>}
+-      {needsAccount&&!(isCardPayment&&historical)&&<label className="field"><span>{input.kind==="transfer"?"Cuenta de origen":"Cuenta utilizada"}</span><select required value={input.accountId} onChange={e=>{const a=data.moneyAccounts[e.target.value];setInput(x=>({...x,accountId:e.target.value,method:a?.kind==="cash"?"cash":"bankTransfer",receivedMinor:undefined,settlementMinor:isCardPayment?0:x.settlementMinor,feeMinor:isCardPayment?0:x.feeMinor,currency:x.kind==="transfer"||(!target&&scope.kind!=="card"&&scope.kind!=="loan"&&x.kind!=="cardPayment")?a?.currency||x.currency:x.currency}));}}><option value="">Seleccionar cuenta</option>{accounts.map(a=><option key={a.id} value={a.id}>{moneyAccountLabel(a.id,data)} · {a.currency}</option>)}</select></label>}
++      {needsAccount&&!(isCardPayment&&historical)&&<label className="field"><span>{input.kind==="transfer"?"Cuenta de origen":"Cuenta utilizada"}</span><select required value={input.accountId} onChange={e=>{const a=data.moneyAccounts[e.target.value];setInput(x=>({...x,accountId:e.target.value,method:a?.kind==="cash"?"cash":"bankTransfer",receivedMinor:undefined,amountMinor:x.kind==="transfer"&&a?.currency!==sourceCurrency?0:x.amountMinor,settlementMinor:isCardPayment?0:x.settlementMinor,feeMinor:isCardPayment||(x.kind==="transfer"&&(a?.currency!==sourceCurrency||a?.kind!=="bank"))?0:x.feeMinor,currency:x.kind==="transfer"||(!target&&scope.kind!=="card"&&scope.kind!=="loan"&&x.kind!=="cardPayment")?a?.currency||x.currency:x.currency}));}}><option value="">Seleccionar cuenta</option>{accounts.map(a=><option key={a.id} value={a.id}>{moneyAccountLabel(a.id,data)} · {a.currency}</option>)}</select></label>}
+       {input.kind==="transfer"&&<label className="field"><span>Cuenta de destino</span><select required value={input.toAccountId} onChange={e=>setInput(x=>({...x,toAccountId:e.target.value,receivedMinor:undefined}))}><option value="">Seleccionar cuenta</option>{accounts.filter(a=>a.id!==input.accountId&&a.active).map(a=><option key={a.id} value={a.id}>{moneyAccountLabel(a.id,data)} · {a.currency}</option>)}</select></label>}
+-      {input.kind==="transfer"&&data.moneyAccounts[input.toAccountId]&&data.moneyAccounts[input.toAccountId].currency!==input.currency&&money("receivedMinor","Monto realmente recibido",data.moneyAccounts[input.toAccountId].currency)}
++      {isTransfer&&money("amountMinor","Monto enviado",sourceCurrency)}
++      {crossTransfer&&destination&&money("receivedMinor","Monto realmente recibido",destination.currency)}
++      {rate!==undefined&&<p>Tasa efectiva: RD${rate.toFixed(4)} por USD</p>}
+       {input.kind==="adjustment"&&!isCard&&!isLoanAdjustment&&<label className="field"><span>Efecto</span><select value={input.direction} onChange={e=>set("direction",e.target.value as "in"|"out")}><option value="in">Aumentar saldo</option><option value="out">Reducir saldo</option></select></label>}
+       {input.kind==="cardPayment"&&<><label className="field"><span>Tarjeta</span><select required value={input.cardId} onChange={e=>set("cardId",e.target.value)}><option value="">Seleccionar tarjeta</option>{Object.values(data.creditCards).filter(c=>!c.archivedAt).map(c=><option key={c.id} value={c.id}>{c.name}</option>)}</select></label><label className="field"><span>Moneda de la deuda</span><select value={input.currency} onChange={e=>setInput(x=>({...x,currency:e.target.value as Currency,settlementMinor:0}))}><option>DOP</option><option>USD</option></select></label></>}
+-      {needsAccount&&!(isCardPayment&&historical)&&!["income","fee","adjustment"].includes(input.kind)&&money("feeMinor","Comisión bancaria (opcional)", isCardPayment?sourceCurrency:["payment","loanPayment"].includes(input.kind)?"DOP":input.currency)}
++      {needsAccount&&!(isCardPayment&&historical)&&!["income","fee","adjustment"].includes(input.kind)&&(!isTransfer||data.moneyAccounts[input.accountId]?.kind==="bank")&&money("feeMinor","Comisión bancaria (opcional)", isCardPayment||isTransfer?sourceCurrency:["payment","loanPayment"].includes(input.kind)?"DOP":input.currency)}
++      {isTransfer&&<div className="form-summary"><span>Total descontado de la cuenta</span><strong>{formatCurrency(input.amountMinor+input.feeMinor,sourceCurrency)}</strong></div>}
+       {needsAccount&&((isCardPayment&&input.currency!==(historical?"DOP":sourceCurrency))||(!isCardPayment&&input.currency==="USD"&&["payment","loanPayment"].includes(input.kind)))&&money("settlementMinor",`Monto realmente retirado en ${isCardPayment&&!historical?sourceCurrency:"DOP"}`,isCardPayment&&!historical?sourceCurrency:"DOP")}
+       {input.kind==="loanPayment"&&<>{!target&&<label className="field"><span>Obligación que estás pagando</span><select value={input.obligationId} onChange={e=>set("obligationId",e.target.value)}><option value="">Pago adicional (crear obligación única)</option>{(["monthly","nonMonthly"] as const).flatMap(type=>Object.values(type==="monthly"?data.monthlyOccurrences:data.nonMonthlyOccurrences).filter(o=>o.loanId===scope.id&&o.status!=="paid"&&o.status!=="cancelled").map(o=><option key={`${type}:${o.id}`} value={`${type}:${o.id}`}>{o.name} · {o.dueDate}</option>))}</select></label>}{money("interestMinor","Intereses")}{money("chargesMinor","Cargos del préstamo")}<p>Capital: {formatCurrency(input.amountMinor-input.interestMinor-input.chargesMinor,input.currency)}</p></>}
+       {input.fundId&&<p className="privacy-note">Fondo vinculado: {data.savingsFunds[input.fundId]?.name}. Se conservará su vínculo.</p>}
+diff --git a/src/components/finance/MoneyView.tsx b/src/components/finance/MoneyView.tsx
+--- a/src/components/finance/MoneyView.tsx
++++ b/src/components/finance/MoneyView.tsx
+@@ -1,3 +1,4 @@
++import { transferRate } from "../../lib/transferAmounts";
+ import { AccountHistory } from "./AccountHistory";
+ import { useEffect, useMemo, useState, type FormEvent } from "react";
+ import type { BankInput, MoneyAccountInput } from "../../hooks/useFinanceActions";
+@@ -168,20 +169,21 @@
+   const [date, setDate] = useState(toLocalDateKey());
+   const [includeFee, setIncludeFee] = useState(false);
+   const parsedAmount = parseMoneyToCents(amount) || 0;
++  const rate = source && destination ? transferRate(source.currency, destination.currency, parsedAmount, receivedMinor) : undefined;
+   const automaticFee = calculateTransferFeeMinor(parsedAmount, data.settings.transferFeeRatePercent);
+   const [manualFee, setManualFee] = useState("");
+-  const fee = includeFee ? parseMoneyToCents(manualFee) ?? automaticFee : 0;
++  const fee = !includeFee ? 0 : /^0+([.,]0{1,2})?$/.test(manualFee.trim()) ? 0 : parseMoneyToCents(manualFee) ?? (manualFee.trim() ? NaN : automaticFee);
+   const [notes, setNotes] = useState(legacyOnly ? "Distribución del saldo bancario anterior" : "");
+   const [saving, setSaving] = useState(false);
+   const [error, setError] = useState("");
+   const toggleFee = (checked: boolean) => { setIncludeFee(checked); setManualFee(checked ? minorToInput(automaticFee) : ""); };
+-  const submit = async (event: FormEvent) => { event.preventDefault(); if (!parsedAmount || !receivedMinor || !from || !to) return setError("Selecciona origen, destino y un monto válido."); setSaving(true); setError(""); try { await onSave(from, to, parsedAmount, date, fee, notes, receivedMinor); onClose(); } catch (reason) { setError(reason instanceof Error ? reason.message : "No se pudo mover el dinero."); } finally { setSaving(false); } };
++  const submit = async (event: FormEvent) => { event.preventDefault(); if (!parsedAmount || !receivedMinor || !from || !to || !Number.isSafeInteger(fee)) return setError("Selecciona origen, destino y montos válidos, incluida la comisión."); setSaving(true); setError(""); try { await onSave(from, to, parsedAmount, date, fee, notes, receivedMinor); onClose(); } catch (reason) { setError(reason instanceof Error ? reason.message : "No se pudo mover el dinero."); } finally { setSaving(false); } };
+   return <Modal title={legacyOnly ? "Distribuir saldo anterior" : "Mover dinero"} onClose={onClose} confirmClose><form className="form-grid" onSubmit={submit}>
+-    <label className="field"><span>Desde</span><select value={from} disabled={legacyOnly} onChange={(event) => { const next = event.target.value; const nextCurrency = data.moneyAccounts[next]?.currency; setFrom(next); setReceived(""); setTo((availableAccounts.find((account) => account.id !== next && account.currency === nextCurrency) || availableAccounts.find((account) => account.id !== next))?.id || ""); setIncludeFee(false); setManualFee(""); }}>{sources.map((account) => <option key={account.id} value={account.id}>{moneyAccountLabel(account.id, data)} · {account.currency}</option>)}</select></label>
++    <label className="field"><span>Desde</span><select value={from} disabled={legacyOnly} onChange={(event) => { const next = event.target.value; const nextCurrency = data.moneyAccounts[next]?.currency; setFrom(next); if (nextCurrency !== source?.currency) setAmount(""); setReceived(""); setTo((availableAccounts.find((account) => account.id !== next && account.currency === nextCurrency) || availableAccounts.find((account) => account.id !== next))?.id || ""); setIncludeFee(false); setManualFee(""); }}>{sources.map((account) => <option key={account.id} value={account.id}>{moneyAccountLabel(account.id, data)} · {account.currency}</option>)}</select></label>
+     <label className="field"><span>Hacia</span><select value={to} onChange={(event) => { setTo(event.target.value); setReceived(""); }}><option value="">Seleccionar cuenta</option>{destinations.map((account) => <option key={account.id} value={account.id}>{moneyAccountLabel(account.id, data)} · {account.currency}</option>)}</select></label>
+     {source && <div className="form-summary"><span>{hasUnifiedSavingsAccounts(data) ? "Disponible sin apartar" : "Disponible en origen"}</span><strong>{formatCurrency(getMoneyAccountSpendableBalance(data, source.id), source.currency)}</strong></div>}
+     <MoneyField label="Monto enviado" value={amount} onChange={setAmount} currency={source?.currency || "DOP"} />
+-    {crossCurrency && destination && <><MoneyField label="Monto realmente recibido" value={received} onChange={setReceived} currency={destination.currency} />{parsedAmount > 0 && receivedMinor > 0 && <p>Tasa efectiva: RD${(source?.currency === "USD" ? receivedMinor / parsedAmount : parsedAmount / receivedMinor).toFixed(4)} por USD</p>}</>}
++    {crossCurrency && destination && <><MoneyField label="Monto realmente recibido" value={received} onChange={setReceived} currency={destination.currency} />{rate !== undefined && <p>Tasa efectiva: RD${rate.toFixed(4)} por USD</p>}</>}
+     <label className="field"><span>Fecha</span><input type="date" value={date} onChange={(event) => setDate(event.target.value)} /></label>
+     {!legacyOnly && source?.kind === "bank" && <><CheckboxField checked={includeFee} onChange={toggleFee} label="Agregar comisión bancaria (incluye pago prioritario)" help={`Calcula ${data.settings.transferFeeRatePercent}% y permite editar el resultado.`} />{includeFee && <MoneyField label="Comisión" value={manualFee} onChange={setManualFee} currency={source.currency} required={false} />}</>}
+     {source && <div className="form-summary"><span>Total descontado</span><strong>{formatCurrency(parsedAmount + fee, source.currency)}</strong></div>}
+diff --git a/src/components/finance/SettingsView.tsx b/src/components/finance/SettingsView.tsx
+--- a/src/components/finance/SettingsView.tsx
++++ b/src/components/finance/SettingsView.tsx
+@@ -181,7 +181,7 @@
+ 
+     <section className="settings-card">
+       <h2>Aplicación</h2>
+-      <dl className="settings-details"><div><dt>Versión</dt><dd>2.7.1</dd></div><div><dt>Esquema de datos</dt><dd>1</dd></div>{data.settings.trackingStartDate && <div><dt>Seguimiento exacto desde</dt><dd>{formatShortDate(data.settings.trackingStartDate)}</dd></div>}{Object.values(data.savingsAccountReconciliations).some((item) => item.status === "completed") && <div><dt>Cuentas y ahorros</dt><dd>Unificados</dd></div>}<div><dt>Cambios por sincronizar</dt><dd>{syncPendingCount}</dd></div><div><dt>Desarrollo</dt><dd>Puerto 42871</dd></div><div><dt>Vista previa</dt><dd>Puerto 42872</dd></div></dl>
++      <dl className="settings-details"><div><dt>Versión</dt><dd>2.7.2</dd></div><div><dt>Esquema de datos</dt><dd>1</dd></div>{data.settings.trackingStartDate && <div><dt>Seguimiento exacto desde</dt><dd>{formatShortDate(data.settings.trackingStartDate)}</dd></div>}{Object.values(data.savingsAccountReconciliations).some((item) => item.status === "completed") && <div><dt>Cuentas y ahorros</dt><dd>Unificados</dd></div>}<div><dt>Cambios por sincronizar</dt><dd>{syncPendingCount}</dd></div><div><dt>Desarrollo</dt><dd>Puerto 42871</dd></div><div><dt>Vista previa</dt><dd>Puerto 42872</dd></div></dl>
+       <div className="settings-actions">{canInstall && <button className="button button-secondary" type="button" onClick={() => void onInstall()}>Instalar aplicación</button>}<button className="button button-quiet danger-text" type="button" onClick={() => { if (window.confirm("¿Cerrar la sesión guardada en este dispositivo?")) void onLogout(); }}>Cerrar sesión</button></div>
+     </section>
+ 
+diff --git a/src/hooks/useFinanceActions.ts b/src/hooks/useFinanceActions.ts
+--- a/src/hooks/useFinanceActions.ts
++++ b/src/hooks/useFinanceActions.ts
+@@ -1,3 +1,4 @@
++import { resolveTransferAmounts } from "../lib/transferAmounts";
+ import { useMemo } from "react";
+ import { validatePastDate } from "../lib/financialReview";
+ import type { AppUserDefinition } from "../config/appUsers";
+@@ -1990,16 +1991,16 @@
+     if (fromAccountId === toAccountId) throw new Error("Selecciona cuentas diferentes.");
+     const fromAccount = data.moneyAccounts[fromAccountId];
+     const toAccount = data.moneyAccounts[toAccountId];
+-    if (!fromAccount || !toAccount || fromAccount.archivedAt || toAccount.archivedAt) throw new Error("Selecciona cuentas disponibles.");
++    if (!fromAccount || !toAccount || !fromAccount.active || !toAccount.active || fromAccount.archivedAt || toAccount.archivedAt) throw new Error("Selecciona cuentas activas disponibles.");
+     const crossCurrency = fromAccount.currency !== toAccount.currency;
+     if (crossCurrency && fromAccountId === LEGACY_BANK_ACCOUNT_ID) throw new Error("Distribuye el saldo anterior en su moneda original.");
+-    const received = crossCurrency ? receivedMinor : amountMinor;
+-    if (!Number.isSafeInteger(received) || (received ?? 0) <= 0 || !Number.isSafeInteger(amountMinor) || !Number.isSafeInteger(feeMinor) || feeMinor < 0) throw new Error("Revisa los montos y la comisión.");
++    const amounts = resolveTransferAmounts(fromAccount.currency, toAccount.currency, amountMinor, receivedMinor, feeMinor);
++    const received = amounts.received;
+     if (transactionDate < fromAccount.openingDate || transactionDate < toAccount.openingDate) throw new Error("La fecha es anterior al saldo inicial de una cuenta.");
+     if (toAccount.id === LEGACY_BANK_ACCOUNT_ID) throw new Error("El saldo bancario anterior solo puede usarse como origen.");
+-    const amount = Math.round(amountMinor);
+-    const fee = fromAccount.kind === "bank" ? Math.max(0, Math.round(feeMinor)) : 0;
+-    if (amount <= 0) throw new Error("El monto debe ser mayor que cero.");
++    const amount = amounts.sent;
++    if (fromAccount.kind !== "bank" && amounts.fee !== 0) throw new Error("Una comisión bancaria requiere una cuenta bancaria de origen.");
++    const fee = amounts.fee;
+     if (amount + fee > getMoneyAccountSpendableBalance(data, fromAccountId)) throw new Error("El origen no tiene suficiente disponible sin apartar.");
+     const transferId = createId();
+     const outId = createId();
+diff --git a/src/lib/accountHistory.test.ts b/src/lib/accountHistory.test.ts
+--- a/src/lib/accountHistory.test.ts
++++ b/src/lib/accountHistory.test.ts
+@@ -182,3 +182,26 @@
+   await expect(buildHistoryUpdates(d,[],user,scope,{...input(d),kind:"transfer",toAccountId:"b"})).rejects.toThrow();
+  });
+ });
++
++describe("history FX transfers",()=>{
++ it.each(["USD","DOP"] as const)("creates, edits and reverses a transfer from %s with a source-currency fee",async(currency)=>{
++  let d=fixture();d.moneyAccounts.a.currency=currency;d.moneyAccounts.b.currency=currency==="USD"?"DOP":"USD";
++  const sent=currency==="USD"?1200:75000,received=currency==="USD"?75000:1200;
++  // A stale history scope currency must never override the actual source account.
++  d=commit(d,await buildHistoryUpdates(d,[],user,scope,{...input(d),kind:"transfer",currency:d.moneyAccounts.b.currency,amountMinor:sent,receivedMinor:received,toAccountId:"b",feeMinor:100}));
++  expect(getMoneyAccountBalance(d,"a")).toBe(1000000-sent-100);expect(getMoneyAccountBalance(d,"b")).toBe(1000000+received);
++  expect(Object.values(d.moneyTransactions).find(t=>t.type==="fee")?.currency).toBe(currency);
++  const target={source:"moneyTransaction" as const,sourceId:Object.values(d.moneyTransactions).find(t=>t.type==="transfer"&&t.direction==="in")!.id};
++  const edit=historyInput(d,[],scope,target);expect(edit.receivedMinor).toBe(received);expect(edit.currency).toBe(currency);
++  d=commit(d,await buildHistoryUpdates(d,[],user,scope,{...edit,feeMinor:200},target));
++  expect(getMoneyAccountBalance(d,"a")).toBe(1000000-sent-200);
++  const current={source:"moneyTransaction" as const,sourceId:Object.values(d.moneyTransactions).find(t=>t.type==="transfer"&&t.direction==="in"&&!t.reversedAt)!.id};
++  d=commit(d,await buildHistoryUpdates(d,[],user,scope,historyInput(d,[],scope,current),current,true));
++  expect(getMoneyAccountBalance(d,"a")).toBe(1000000);expect(getMoneyAccountBalance(d,"b")).toBe(1000000);
++ });
++ it("rejects missing received amount without changing records",async()=>{
++  const d=fixture();d.moneyAccounts.a.currency="USD";
++  await expect(buildHistoryUpdates(d,[],user,scope,{...input(d),kind:"transfer",toAccountId:"b"})).rejects.toThrow("monto recibido");
++  expect(Object.keys(d.moneyTransactions)).toHaveLength(0);
++ });
++});
+diff --git a/src/lib/accountHistory.ts b/src/lib/accountHistory.ts
+--- a/src/lib/accountHistory.ts
++++ b/src/lib/accountHistory.ts
+@@ -139,7 +139,7 @@
+     } else if(t.transferId) {
+       const pair=Object.values(data.moneyTransactions).filter(x=>x.transferId===t.transferId&&!x.reversedAt);
+       for(const x of pair) await capture({[`moneyTransactions/${x.id}`]:{...x,reversedAt:now,...meta(x)}});
+-      if(!remove) {requireAccount(); await actions().transferMoney(input.accountId,input.toAccountId,input.amountMinor,input.date,input.feeMinor,input.notes,input.receivedMinor);}
++      if(!remove) {await actions().transferMoney(input.accountId,input.toAccountId,input.amountMinor,input.date,input.feeMinor,input.notes,input.receivedMinor);}
+     } else {
+       if(t.type!=="adjustment") throw new Error("No se encontró la operación original vinculada.");
+       if(!remove) requireAccount();
+@@ -167,7 +167,7 @@
+     const id=Object.keys(updates).find(p=>p.startsWith("incomeOccurrences/"))!.split("/")[1];
+     await actions().receiveIncome(id,input.amountMinor,input.date,input.accountId);
+   } else if(input.kind === "transfer") {
+-    requireAccount(); await actions().transferMoney(input.accountId,input.toAccountId,input.amountMinor,input.date,input.feeMinor,input.notes,input.receivedMinor);
++    await actions().transferMoney(input.accountId,input.toAccountId,input.amountMinor,input.date,input.feeMinor,input.notes,input.receivedMinor);
+   } else if(input.kind === "fee" || input.kind === "adjustment") {
+     requireAccount(); const id=createId();
+     await capture({[`moneyTransactions/${id}`]:{id,accountId:input.accountId,currency:input.currency,type:input.kind,direction:input.kind==="fee"?"out":input.direction,amountMinor:Math.abs(input.amountMinor),transactionDate:input.date,description:input.name,notes:input.notes,...meta()}});
+diff --git a/src/lib/transferAmounts.ts b/src/lib/transferAmounts.ts
+new file mode 100644
+--- /dev/null
++++ b/src/lib/transferAmounts.ts
+@@ -0,0 +1,15 @@
++import type { Currency } from "../models/finance";
++
++// Both entry points use the same explicit minor-unit amounts; FX is display-only.
++export function transferRate(source: Currency, destination: Currency, sent: number, received: number): number | undefined {
++  if (source === destination || !Number.isSafeInteger(sent) || !Number.isSafeInteger(received) || sent <= 0 || received <= 0) return undefined;
++  return source === "USD" ? received / sent : sent / received;
++}
++
++export function resolveTransferAmounts(source: Currency, destination: Currency, sent: number, received: number | undefined, fee: number) {
++  const incoming = source === destination ? sent : received;
++  if (!Number.isSafeInteger(sent) || sent <= 0 || incoming === undefined || !Number.isSafeInteger(incoming) || incoming <= 0 || !Number.isSafeInteger(fee) || fee < 0 || !Number.isSafeInteger(sent + fee)) {
++    throw new Error("Introduce el monto enviado, el monto recibido y una comisión válida en sus monedas correspondientes.");
++  }
++  return { sent, received: incoming, fee, totalDebit: sent + fee, rate: transferRate(source, destination, sent, incoming) };
++}
