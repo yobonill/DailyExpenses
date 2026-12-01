@@ -37,7 +37,7 @@ export function SpendingClassificationModal({ data, expenses, onClassifyHistoric
 
   const items = useMemo<ClassificationItem[]>(() => {
     const historical = Object.values(data.payments)
-      .filter((payment) => payment.historical && !payment.reversedAt && !payment.reportingMethod && payment.historicalSource !== "creditCardOpeningBalance")
+      .filter((payment) => payment.historical && !payment.obligationResolution && !payment.reversedAt && !payment.reportingMethod && payment.historicalSource !== "creditCardOpeningBalance")
       .map((payment): ClassificationItem => {
         const occurrence = payment.sourceType === "monthly"
           ? data.monthlyOccurrences[payment.sourceId]

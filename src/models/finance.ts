@@ -90,6 +90,10 @@ export interface Payment extends RecordMetadata {
   /** A historical payment documents a settled bill without changing current cash, savings or card debt. */
   historical?: boolean;
   historicalSource?: HistoricalPaymentSource;
+  /** Non-monetary completion; the original spending record remains authoritative. */
+  obligationResolution?: "linked" | "external";
+  linkedSpendingSource?: "expense" | "cardTransaction";
+  linkedSpendingId?: string;
   /** Reporting-only method confirmed for a historical payment. It never creates ledger movements. */
   reportingMethod?: PaymentMethod;
   /** Reporting-only account/card references used to explain a historical payment. */
@@ -184,6 +188,8 @@ export interface NonMonthlyOccurrence extends RecordMetadata {
   notes?: string;
   sourcePurchaseGoalId?: string;
   completedAt?: string;
+  cancelledAt?: string;
+  cancelledReason?: string;
   loanId?: string;
   /** Original date retained when only this occurrence is postponed. */
   originalDueDate?: string;

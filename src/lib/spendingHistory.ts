@@ -1,3 +1,4 @@
+import { isResolutionPayment, linkedSpendingPayment } from "./obligationResolutionMetadata";
 import type { Expense, ExpensePaymentMethod } from "../models/expense";
 import type { Currency, FinancialData, PaymentMethod } from "../models/finance";
 import { getBudgetCycleRange, getMonthKey, getQuincena, getQuincenaRange, type Quincena } from "./date";
@@ -180,7 +181,7 @@ export const buildSpendingHistory = (data: FinancialData, expenses: Expense[]): 
     });
 
   Object.values(data.payments)
-    .filter((payment) => !payment.reversedAt)
+    .filter((payment) => !payment.reversedAt && !isResolutionPayment(payment))
     .forEach((payment) => {
       const occurrence = payment.sourceType === "monthly"
         ? data.monthlyOccurrences[payment.sourceId]
@@ -280,6 +281,11 @@ export const buildSpendingHistory = (data: FinancialData, expenses: Expense[]): 
 
   return entries
     .filter((entry) => entry.amountMinor > 0)
+    .map((entry) => {
+      if (entry.id.startsWith("expenseFee:") || (entry.source !== "expense" && entry.source !== "cardTransaction")) return entry;
+      const linked = linkedSpendingPayment(data,entry.source,entry.sourceId);
+      return linked ? {...entry,spendingType:linked.sourceType} : entry;
+    })
     .sort((a, b) => b.date.localeCompare(a.date) || b.id.localeCompare(a.id));
 };
 

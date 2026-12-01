@@ -184,7 +184,7 @@ export function ReviewView({ expenses, data, activeCardName, onEdit, onDelete, o
       .sort((a, b) => a.label.localeCompare(b.label, "es"));
   }, [data, entries]);
   const pendingHistoricalCount = useMemo(() => Object.values(data.payments)
-    .filter((payment) => payment.historical && !payment.reversedAt && !payment.reportingMethod && payment.historicalSource !== "creditCardOpeningBalance").length, [data.payments]);
+    .filter((payment) => payment.historical && !payment.obligationResolution && !payment.reversedAt && !payment.reportingMethod && payment.historicalSource !== "creditCardOpeningBalance").length, [data.payments]);
   const pendingExpenseCount = useMemo(() => expenses
     .filter((expense) => !expense.deletedAt && !expense.category).length, [expenses]);
   const pendingClassificationCount = pendingHistoricalCount + pendingExpenseCount;

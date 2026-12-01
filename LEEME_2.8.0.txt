@@ -1,0 +1,19 @@
+Daily Expenses 2.8.0 — actualización incremental desde 2.7.2
+
+Realiza un backup JSON y confirma que el repositorio está en 2.7.2 con los parches anteriores.
+Copia los archivos src/, public/ y package*.json conservando sus rutas, o aplica cambios_2.8.0.patch (no ambos).
+Antes de aplicar: git apply --check cambios_2.8.0.patch
+Luego: npm ci; npm test; npm run build. Comprueba el diff antes de commit/despliegue.
+
+Incluye vinculación de gastos existentes, pago externo, cancelación y reapertura/desvinculación de obligaciones mensuales y no mensuales.
+La búsqueda ofrece gastos diarios y cargos de tarjeta independientes de la misma moneda, con rango y filtros. No distribuye un movimiento entre varias obligaciones.
+Los préstamos, metas, obligaciones de ahorro y obligaciones con reservas activas requieren su flujo específico.
+Las operaciones de resolución no crean movimientos monetarios; la exportación Excel distingue cumplimiento y gasto.
+
+Validación: seis pruebas de dominio ejecutadas con un adaptador Node de las aserciones Vitest, 6/6. No equivale a ejecutar la suite Vitest completa. npm ci --offline falló por dependencias no disponibles; build, navegador, Excel real y Firebase pendientes.
+Reglas Firebase: sin cambios en esta entrega; las reglas inspeccionadas no requieren nuevos campos obligatorios para esta funcionalidad. No se verificaron reglas desplegadas ni sincronización real. Sigue existiendo la restricción de comisiones en payments para bankTransfer; no se modificó aquí.
+
+Prueba manual: vincular gasto registrado; comprobar saldo y conciliación antes/después; verificar reportes y Excel; intentar vincularlo otra vez; desvincular y confirmar que el gasto permanece; cancelar una sesión recurrente y comprobar las demás; registrar pago externo; reabrir. Probar sincronización desde dos dispositivos y backup/restore.
+
+Commit sugerido: feat: link existing expenses and resolve outstanding obligations
+Versión 2.8.0, caché v29. No se incluyen respaldos personales ni archivos .git.

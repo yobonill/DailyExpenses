@@ -1,0 +1,950 @@
+--- a/package-lock.json
++++ b/package-lock.json
+@@ -1,12 +1,12 @@
+ {
+   "name": "daily-expenses-handler",
+-  "version": "2.7.2",
++  "version": "2.8.0",
+   "lockfileVersion": 3,
+   "requires": true,
+   "packages": {
+     "": {
+       "name": "daily-expenses-handler",
+-      "version": "2.7.2",
++      "version": "2.8.0",
+       "dependencies": {
+         "exceljs": "^4.4.0",
+         "firebase": "^12.17.0",
+--- a/package.json
++++ b/package.json
+@@ -1,7 +1,7 @@
+ {
+   "name": "daily-expenses-handler",
+   "private": true,
+-  "version": "2.7.2",
++  "version": "2.8.0",
+   "type": "module",
+   "scripts": {
+     "dev": "vite",
+--- a/public/sw.js
++++ b/public/sw.js
+@@ -1,5 +1,5 @@
+ const CACHE_PREFIX = "daily-expenses-budget-shell-";
+-const CACHE_NAME = `${CACHE_PREFIX}v28`;
++const CACHE_NAME = `${CACHE_PREFIX}v29`;
+ const APP_ROOT = self.registration.scope;
+ const INDEX_URL = new URL("index.html", APP_ROOT).toString();
+ const STATIC_SHELL_URLS = [
+--- a/src/App.tsx
++++ b/src/App.tsx
+@@ -1,3 +1,4 @@
++import { buildObligationResolutionUpdates, type ResolutionRequest } from "./lib/obligationResolution";
+ import { AccountHistoryProvider } from "./components/finance/AccountHistory";
+ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+ import "./styles.css";
+@@ -70,6 +71,9 @@
+   const financial = useFinancialData(user, { offlineOnly: offlineSession });
+   const allExpenses = useMemo(() => mergedExpenses(financial.data, legacyExpensesState.expenses), [financial.data, legacyExpensesState.expenses]);
+   const expensesState = { ...legacyExpensesState, expenses: allExpenses };
++  const resolveObligation = async (request: ResolutionRequest) => {
++    await financial.commitUpdates(buildObligationResolutionUpdates(financial.data,allExpenses,request,user.uid));
++  };
+   const openMovement = (requested:MovementTarget, fromReview=false) => {
+     if(fromReview) reviewScroll.current=window.scrollY;
+     returnToReview.current=fromReview;
+@@ -249,10 +253,10 @@
+       case "capture": return <CaptureView data={financial.data} activeCardName={activeCard?.name} transferFeeRatePercent={financial.data.settings.transferFeeRatePercent} onCreate={handleCreateExpense} onSaved={() => showNotice("Gasto registrado en el sistema")} />;
+       case "review": return null;
+       case "closings": return <CycleReviewView data={financial.data} actor={user.uid} synced={combinedState === "synced" && combinedPendingCount===0} syncMessage={combinedMessage} pendingCount={combinedPendingCount} blockedCount={financial.blockedCount} onRetrySync={retryCombinedSync} onCommit={financial.commitUpdates} />;
+-      case "dashboard": return <DashboardView data={financial.data} expenses={expensesState.expenses} onPay={(value) => actions.payObligation(value)} onPostpone={actions.postponeObligation} onSaveCardPaymentPlan={actions.saveCardPaymentPlan} onUpdateDashboardAccounts={(accountIds) => actions.updateSettings({ ...financial.data.settings, dashboardMoneyAccountIds: accountIds })} onNavigate={setView} onOpenBalanceHistory={openBalanceHistory} />;
+-      case "budget": return <BudgetView data={financial.data} onSaveTemplate={actions.saveMonthlyTemplate} onArchiveTemplate={actions.archiveMonthlyTemplate} onCreateOneTime={actions.createOneTimeMonthly} onUpdateOneTime={actions.updateOneTimeMonthly} onReconcileStartingPoint={actions.reconcileStartingPoint} onPay={(value) => actions.payObligation(value)} onPostpone={(sourceType, sourceId, newDueDate) => actions.postponeObligation(sourceType, sourceId, newDueDate)} onReopen={(id) => actions.reopenObligation("monthly", id)} onCancel={actions.cancelMonthlyOccurrence} />;
++      case "dashboard": return <DashboardView data={financial.data} expenses={expensesState.expenses} onResolve={resolveObligation} onPay={(value) => actions.payObligation(value)} onPostpone={actions.postponeObligation} onSaveCardPaymentPlan={actions.saveCardPaymentPlan} onUpdateDashboardAccounts={(accountIds) => actions.updateSettings({ ...financial.data.settings, dashboardMoneyAccountIds: accountIds })} onNavigate={setView} onOpenBalanceHistory={openBalanceHistory} />;
++      case "budget": return <BudgetView data={financial.data} expenses={expensesState.expenses} onResolve={resolveObligation} onSaveTemplate={actions.saveMonthlyTemplate} onArchiveTemplate={actions.archiveMonthlyTemplate} onCreateOneTime={actions.createOneTimeMonthly} onUpdateOneTime={actions.updateOneTimeMonthly} onReconcileStartingPoint={actions.reconcileStartingPoint} onPay={(value) => actions.payObligation(value)} onPostpone={(sourceType, sourceId, newDueDate) => actions.postponeObligation(sourceType, sourceId, newDueDate)} onReopen={(id) => actions.reopenObligation("monthly", id)} />;
+       case "income": return <IncomeView data={financial.data} onSaveTemplate={actions.saveIncomeTemplate} onCreateOneTime={actions.createOneTimeIncome} onReceive={actions.receiveIncome} onReopen={actions.reopenIncome} />;
+-      case "future": return <FutureExpensesView data={financial.data} onSave={actions.saveNonMonthly} onPay={(value) => actions.payObligation(value)} onPostpone={(sourceType, sourceId, newDueDate) => actions.postponeObligation(sourceType, sourceId, newDueDate)} onReopen={(id) => actions.reopenObligation("nonMonthly", id)} onAllocate={actions.allocateSavings} />;
++      case "future": return <FutureExpensesView data={financial.data} expenses={expensesState.expenses} onResolve={resolveObligation} onSave={actions.saveNonMonthly} onPay={(value) => actions.payObligation(value)} onPostpone={(sourceType, sourceId, newDueDate) => actions.postponeObligation(sourceType, sourceId, newDueDate)} onReopen={(id) => actions.reopenObligation("nonMonthly", id)} onAllocate={actions.allocateSavings} />;
+       case "goals": return <PurchaseGoalsView data={financial.data} onSave={actions.savePurchaseGoal} onAllocate={actions.allocatePurchaseGoalSavings} onSchedule={actions.schedulePurchaseGoal} onPurchaseDirect={handlePurchaseGoalDirect} onPurchaseCard={actions.purchaseGoalWithCard} onDiscard={actions.discardPurchaseGoal} onRelease={actions.releaseAllocation} />;
+       case "savings": return renderFinancialHub("savings");
+       case "cards": return renderFinancialHub("cards");
+--- a/src/components/ReviewView.tsx
++++ b/src/components/ReviewView.tsx
+@@ -184,7 +184,7 @@
+       .sort((a, b) => a.label.localeCompare(b.label, "es"));
+   }, [data, entries]);
+   const pendingHistoricalCount = useMemo(() => Object.values(data.payments)
+-    .filter((payment) => payment.historical && !payment.reversedAt && !payment.reportingMethod && payment.historicalSource !== "creditCardOpeningBalance").length, [data.payments]);
++    .filter((payment) => payment.historical && !payment.obligationResolution && !payment.reversedAt && !payment.reportingMethod && payment.historicalSource !== "creditCardOpeningBalance").length, [data.payments]);
+   const pendingExpenseCount = useMemo(() => expenses
+     .filter((expense) => !expense.deletedAt && !expense.category).length, [expenses]);
+   const pendingClassificationCount = pendingHistoricalCount + pendingExpenseCount;
+--- a/src/components/SourceMovementLinks.tsx
++++ b/src/components/SourceMovementLinks.tsx
+@@ -4,7 +4,7 @@
+ 
+ export function SourceMovementLinks({data,section,onOpen}: {data:FinancialData;section:string;onOpen:(t:MovementTarget)=>void}) {
+   const entries: Array<{target:MovementTarget;name:string;date:string;amount:number;currency:"DOP"|"USD"}> = [];
+-  if (["budget","future","loans","goals"].includes(section)) for (const p of Object.values(data.payments).filter(p=>!p.reversedAt)) {
++  if (["budget","future","loans","goals"].includes(section)) for (const p of Object.values(data.payments).filter(p=>!p.reversedAt && !p.obligationResolution)) {
+     const o=(p.sourceType==="monthly"?data.monthlyOccurrences:data.nonMonthlyOccurrences)[p.sourceId];
+     const match=section==="budget"?p.sourceType==="monthly":section==="future"?p.sourceType==="nonMonthly":section==="loans"?Boolean(p.loanId || o?.loanId):Boolean(o && "sourcePurchaseGoalId" in o && o.sourcePurchaseGoalId);
+     if(match) entries.push({target:{source:"payment",sourceId:p.id},name:o?.name||"Pago",date:p.reportingExactDate||p.paidDate,amount:p.amountMinor,currency:p.currency});
+--- a/src/components/SpendingClassificationModal.tsx
++++ b/src/components/SpendingClassificationModal.tsx
+@@ -37,7 +37,7 @@
+ 
+   const items = useMemo<ClassificationItem[]>(() => {
+     const historical = Object.values(data.payments)
+-      .filter((payment) => payment.historical && !payment.reversedAt && !payment.reportingMethod && payment.historicalSource !== "creditCardOpeningBalance")
++      .filter((payment) => payment.historical && !payment.obligationResolution && !payment.reversedAt && !payment.reportingMethod && payment.historicalSource !== "creditCardOpeningBalance")
+       .map((payment): ClassificationItem => {
+         const occurrence = payment.sourceType === "monthly"
+           ? data.monthlyOccurrences[payment.sourceId]
+--- a/src/components/finance/BudgetView.tsx
++++ b/src/components/finance/BudgetView.tsx
+@@ -1,3 +1,7 @@
++import { ObligationResolutionActions } from "./ObligationResolutionActions";
++import type { ResolutionRequest } from "../../lib/obligationResolution";
++import type { Expense } from "../../models/expense";
++import { isResolutionPayment, resolutionLabel } from "../../lib/obligationResolutionMetadata";
+ import { useMemo, useState, type FormEvent } from "react";
+ import { EXPENSE_CATEGORIES, isPredefinedExpenseCategory } from "../../config/financeCategories";
+ import { filterBudgetOccurrences, type BudgetStatusFilter } from "../../lib/budgetFilters";
+@@ -19,6 +23,8 @@
+ 
+ interface BudgetViewProps {
+   data: FinancialData;
++  expenses: Expense[];
++  onResolve: (request: ResolutionRequest) => Promise<void>;
+   onSaveTemplate: (input: MonthlyTemplateInput, id?: string) => Promise<void>;
+   onArchiveTemplate: (id: string) => Promise<void>;
+   onCreateOneTime: (input: OneTimeMonthlyInput) => Promise<void>;
+@@ -27,7 +33,6 @@
+   onPay: (value: PayModalValue & { sourceType: "monthly"; sourceId: string; currency: Currency }) => Promise<void>;
+   onPostpone: (sourceType: "monthly", sourceId: string, newDueDate: string) => Promise<void>;
+   onReopen: (id: string) => Promise<void>;
+-  onCancel: (id: string, reason?: string) => Promise<void>;
+ }
+ 
+ function MonthlyFormModal({ data, template, occurrence, onSaveTemplate, onCreateOneTime, onUpdateOneTime, onClose }: {
+@@ -97,7 +102,7 @@
+ 
+ type EditingBudgetItem = { kind: "new" } | { kind: "template"; template: MonthlyExpenseTemplate } | { kind: "oneTime"; occurrence: MonthlyExpenseOccurrence };
+ 
+-export function BudgetView({ data, onSaveTemplate, onArchiveTemplate, onCreateOneTime, onUpdateOneTime, onReconcileStartingPoint, onPay, onPostpone, onReopen, onCancel }: BudgetViewProps) {
++export function BudgetView({ data, expenses, onResolve, onSaveTemplate, onArchiveTemplate, onCreateOneTime, onUpdateOneTime, onReconcileStartingPoint, onPay, onPostpone, onReopen }: BudgetViewProps) {
+   const [monthKey, setMonthKey] = useState(getMonthKey(toLocalDateKey()));
+   const [quincena, setQuincena] = useState<"all" | 1 | 2>("all");
+   const [editingItem, setEditingItem] = useState<EditingBudgetItem | null>(null);
+@@ -151,7 +156,7 @@
+       {!periodOccurrences.length ? <EmptyPanel title="Sin obligaciones" text="Agrega una plantilla mensual o un pago único para este período." /> : !occurrences.length ? <EmptyPanel title="Sin coincidencias" text="No hay obligaciones que coincidan con la búsqueda y los filtros seleccionados." /> : <div className="finance-list">{occurrences.map((item) => {
+         const derived = deriveDatedStatus(item, toLocalDateKey(), data.settings.dueSoonDaysMonthly);
+         const payment = item.paymentId ? data.payments[item.paymentId] : undefined;
+-        return <article className="finance-row-card" key={item.id}><div className="finance-row-main"><div><div className="row-title-line"><h3>{item.name}</h3><StatusChip status={derived} label={statusLabel(derived)} />{item.postponedAt && <StatusChip status="partial" label="Postergada" />}</div><p>{formatShortDate(item.dueDate)} · Q{item.quincena}{item.category ? ` · ${item.category}` : ""}{item.loanId && data.loans[item.loanId] ? ` · Préstamo: ${data.loans[item.loanId].name}` : ""}</p>{item.originalDueDate && <small className="postponed-note">Fecha original: {formatShortDate(item.originalDueDate)}</small>}{item.status === "paid" && <small>Real: {formatCurrency(item.actualAmountMinor ?? item.expectedAmountMinor, item.currency)} · Variación {formatCurrency(monthlyVariance(item), item.currency)}</small>}{payment?.historical && payment.historicalSource && <small className="historical-payment-note">Reconciliado · {historicalSourceLabel(payment.historicalSource)}</small>}</div><strong>{formatCurrency(item.expectedAmountMinor, item.currency)}</strong></div><div className="row-actions">{item.status === "upcoming" && <><button type="button" className="button button-primary" onClick={() => { setInitialPayMethod("bankTransfer"); setPaying(item); }}>Pagar</button>{item.canPayWithCard && <button type="button" className="button button-secondary" onClick={() => { setInitialPayMethod("creditCard"); setPaying(item); }}>Pagar con tarjeta</button>}<button type="button" className="button button-secondary" onClick={() => setPostponing(item)}>Postergar</button><button type="button" className="button button-secondary" onClick={() => item.templateId ? setEditingItem({ kind: "template", template: data.monthlyTemplates[item.templateId] }) : setEditingItem({ kind: "oneTime", occurrence: item })} disabled={Boolean(item.templateId && !data.monthlyTemplates[item.templateId])}>Editar</button><button type="button" className="button button-quiet danger-text" onClick={() => { const recurrenceText = item.templateId ? " La plantilla seguirá activa para los demás meses." : ""; if (window.confirm(`“${item.name}” dejará de contarse como gasto en este período.${recurrenceText}\n\n¿Marcar como No aplica?`)) void onCancel(item.id); }}>No aplica</button></>}{item.status === "paid" && <button type="button" className="button button-secondary" onClick={() => { if (window.confirm("¿Reabrir este pago? También se revertirán sus movimientos vinculados.")) void onReopen(item.id); }}>Corregir / reabrir</button>}</div></article>;
++        return <article className="finance-row-card" key={item.id}><div className="finance-row-main"><div><div className="row-title-line"><h3>{item.name}</h3><StatusChip status={derived} label={statusLabel(derived)} />{item.postponedAt && <StatusChip status="partial" label="Postergada" />}</div><p>{formatShortDate(item.dueDate)} · Q{item.quincena}{item.category ? ` · ${item.category}` : ""}{item.loanId && data.loans[item.loanId] ? ` · Préstamo: ${data.loans[item.loanId].name}` : ""}</p>{item.originalDueDate && <small className="postponed-note">Fecha original: {formatShortDate(item.originalDueDate)}</small>}{item.status === "paid" && <small>Real: {formatCurrency(item.actualAmountMinor ?? item.expectedAmountMinor, item.currency)} · Variación {formatCurrency(monthlyVariance(item), item.currency)}</small>}{payment && isResolutionPayment(payment) ? <small className="historical-payment-note">{resolutionLabel(payment)} · {formatShortDate(payment.paidDate)}{payment.notes ? ` · ${payment.notes}` : ""}</small> : payment?.historical && payment.historicalSource && <small className="historical-payment-note">Reconciliado · {historicalSourceLabel(payment.historicalSource)}</small>}{item.status === "cancelled" && item.cancelledReason && <small>{item.cancelledReason}</small>}</div><strong>{formatCurrency(item.expectedAmountMinor, item.currency)}</strong></div><div className="row-actions">{item.status === "upcoming" && <><button type="button" className="button button-primary" onClick={() => { setInitialPayMethod("bankTransfer"); setPaying(item); }}>Pagar</button>{item.canPayWithCard && <button type="button" className="button button-secondary" onClick={() => { setInitialPayMethod("creditCard"); setPaying(item); }}>Pagar con tarjeta</button>}<button type="button" className="button button-secondary" onClick={() => setPostponing(item)}>Postergar</button><button type="button" className="button button-secondary" onClick={() => item.templateId ? setEditingItem({ kind: "template", template: data.monthlyTemplates[item.templateId] }) : setEditingItem({ kind: "oneTime", occurrence: item })} disabled={Boolean(item.templateId && !data.monthlyTemplates[item.templateId])}>Editar</button></>}<ObligationResolutionActions data={data} expenses={expenses} item={item} sourceType="monthly" onResolve={onResolve}/>{item.status === "paid" && !isResolutionPayment(payment) && <button type="button" className="button button-secondary" onClick={() => { if (window.confirm("¿Reabrir este pago? También se revertirán sus movimientos vinculados.")) void onReopen(item.id); }}>Corregir / reabrir</button>}</div></article>;
+       })}</div>}
+ 
+       <section className="management-section"><div className="section-title-row"><div><span className="eyebrow">Configuración</span><h2>Gastos recurrentes</h2></div></div>
+--- a/src/components/finance/DashboardView.tsx
++++ b/src/components/finance/DashboardView.tsx
+@@ -1,3 +1,5 @@
++import { ObligationResolutionActions } from "./ObligationResolutionActions";
++import type { ResolutionRequest } from "../../lib/obligationResolution";
+ import { useMemo, useState, type FormEvent } from "react";
+ import type { Expense } from "../../models/expense";
+ import type { CreditCard, Currency, FinancialData, MoneyAccountId, MonthlyExpenseOccurrence, NonMonthlyOccurrence } from "../../models/finance";
+@@ -29,6 +31,7 @@
+ interface DashboardViewProps {
+   data: FinancialData;
+   expenses: Expense[];
++  onResolve: (request: ResolutionRequest) => Promise<void>;
+   onPay: (value: PayModalValue & { sourceType: "monthly" | "nonMonthly"; sourceId: string; currency: "DOP" | "USD" }) => Promise<void>;
+   onPostpone: (sourceType: "monthly" | "nonMonthly", sourceId: string, newDueDate: string) => Promise<void>;
+   onSaveCardPaymentPlan: (financialMonth: string, quincena: 1 | 2, plannedDopMinor: number, plannedUsdMinor: number) => Promise<void>;
+@@ -136,7 +139,7 @@
+   </form></Modal>;
+ }
+ 
+-export function DashboardView({ data, expenses, onPay, onPostpone, onSaveCardPaymentPlan, onUpdateDashboardAccounts, onNavigate, onOpenBalanceHistory }: DashboardViewProps) {
++export function DashboardView({ data, expenses, onResolve, onPay, onPostpone, onSaveCardPaymentPlan, onUpdateDashboardAccounts, onNavigate, onOpenBalanceHistory }: DashboardViewProps) {
+   const current = getCurrentFinancialPeriod();
+   const [monthKey, setMonthKey] = useState(current.financialMonth);
+   const [quincena, setQuincena] = useState<"all" | 1 | 2>(current.quincena);
+@@ -241,7 +244,7 @@
+           <div><div className="row-title-line"><h3>{item.name}</h3><StatusChip status={status} label={payableItem.type === "nonMonthly" && status === "dueSoon" ? "Planificar" : statusLabel(status)} />{item.postponedAt && <StatusChip status="partial" label="Postergada" />}</div><p>Vence {formatShortDate(item.dueDate)}{funding ? ` · Reservado ${formatCurrency(funding.reservedMinor, item.currency)} · Falta ${formatCurrency(funding.missingMinor, item.currency)}` : ""}</p>{item.originalDueDate && <small className="postponed-note">Fecha original: {formatShortDate(item.originalDueDate)}</small>}</div>
+           <strong>{formatCurrency(item.expectedAmountMinor, item.currency)}</strong>
+         </div>
+-        <div className="row-actions"><button type="button" className="button button-primary" onClick={() => { setInitialPayMethod("bankTransfer"); setPayable(payableItem); }}>Pagar</button>{item.canPayWithCard && <button type="button" className="button button-secondary" onClick={() => { setInitialPayMethod("creditCard"); setPayable(payableItem); }}>Pagar con tarjeta</button>}<button type="button" className="button button-secondary" onClick={() => setPostponing(payableItem)}>Postergar</button><button type="button" className="button button-quiet" onClick={() => onNavigate(payableItem.type === "monthly" ? "budget" : "future")}>Detalles</button></div>
++        <div className="row-actions"><button type="button" className="button button-primary" onClick={() => { setInitialPayMethod("bankTransfer"); setPayable(payableItem); }}>Pagar</button>{item.canPayWithCard && <button type="button" className="button button-secondary" onClick={() => { setInitialPayMethod("creditCard"); setPayable(payableItem); }}>Pagar con tarjeta</button>}<button type="button" className="button button-secondary" onClick={() => setPostponing(payableItem)}>Postergar</button><ObligationResolutionActions data={data} expenses={expenses} item={item} sourceType={payableItem.type} onResolve={onResolve}/><button type="button" className="button button-quiet" onClick={() => onNavigate(payableItem.type === "monthly" ? "budget" : "future")}>Detalles</button></div>
+       </article>;
+     })}
+   </div>;
+--- a/src/components/finance/FinanceReportView.tsx
++++ b/src/components/finance/FinanceReportView.tsx
+@@ -1,3 +1,4 @@
++import { linkedSpendingPayment, resolvedPaymentForOccurrence } from "../../lib/obligationResolutionMetadata";
+ import { useMemo, useState } from "react";
+ import { EXPENSE_CATEGORIES } from "../../config/financeCategories";
+ import type { Expense } from "../../models/expense";
+@@ -86,7 +87,9 @@
+       expectedAmountMinor: number;
+       actualAmountMinor?: number;
+       status: string;
++      paymentId?: string;
+     }) => {
++      if (resolvedPaymentForOccurrence(data,item)) return;
+       const category = item.category || "Sin categoría";
+       if (categoryFilter !== "all" && category !== categoryFilter) return;
+       const row = readRow(category, item.currency);
+@@ -111,6 +114,15 @@
+         row.expected += amount;
+         row.paid += amount;
+       });
++    Object.values(data.cardTransactions)
++      .filter(item => item.type === "charge" && !item.reversedAt && linkedSpendingPayment(data,"cardTransaction",item.id) && isInSelectedPeriod(item.transactionDate,selectedPeriod,quincena))
++      .forEach(item => {
++        const category = item.category || "Sin categoría";
++        if (categoryFilter !== "all" && category !== categoryFilter) return;
++        const row = readRow(category,item.currency);
++        row.expected += item.amountMinor;
++        row.paid += item.amountMinor;
++      });
+     const order = new Map<string, number>(
+       ["Sin categoría", ...EXPENSE_CATEGORIES].map((category, index) => [category, index]),
+     );
+@@ -118,7 +130,7 @@
+       (order.get(a.category) ?? 999) - (order.get(b.category) ?? 999)
+       || a.category.localeCompare(b.category)
+       || a.currency.localeCompare(b.currency));
+-  }, [categoryFilter, data.monthlyOccurrences, data.nonMonthlyOccurrences, effectiveMonths, expenses, quincena]);
++  }, [categoryFilter, data.monthlyOccurrences, data.nonMonthlyOccurrences, data.payments, data.cardTransactions, effectiveMonths, expenses, quincena]);
+ 
+   return (
+     <section className="finance-page">
+@@ -140,7 +152,7 @@
+ 
+       <div className="report-detail-grid">
+         <article><h2>Ingresos</h2><dl><div><dt>Esperados DOP</dt><dd>{formatCurrency(dop.expectedIncome, "DOP")}</dd></div><div><dt>Recibidos DOP</dt><dd>{formatCurrency(dop.receivedIncome, "DOP")}</dd></div><div><dt>Recibidos USD</dt><dd>{formatCurrency(usd.receivedIncome, "USD")}</dd></div></dl></article>
+-        <article><h2>Gastos realizados</h2><dl><div><dt>Extras DOP</dt><dd>{formatCurrency(dop.dailySpending, "DOP")}</dd></div><div><dt>Extras USD</dt><dd>{formatCurrency(usd.dailySpending, "USD")}</dd></div><div><dt>Mensuales pagados</dt><dd>{formatCurrency(dop.monthlyPaid, "DOP")}</dd></div><div><dt>No mensuales pagados</dt><dd>{formatCurrency(dop.nonMonthlyPaid, "DOP")}</dd></div></dl></article>
++        <article><h2>Gastos realizados</h2><dl><div><dt>Extras DOP</dt><dd>{formatCurrency(dop.dailySpending, "DOP")}</dd></div><div><dt>Extras USD</dt><dd>{formatCurrency(usd.dailySpending, "USD")}</dd></div><div><dt>Mensuales cumplidos (presupuesto)</dt><dd>{formatCurrency(dop.monthlyPaid, "DOP")}</dd></div><div><dt>No mensuales cumplidos (presupuesto)</dt><dd>{formatCurrency(dop.nonMonthlyPaid, "DOP")}</dd></div>{dop.obligationPaidWithoutNewSpending > 0 && <div><dt>Cumplidos sin gasto adicional DOP (no duplicados)</dt><dd>{formatCurrency(dop.obligationPaidWithoutNewSpending,"DOP")}</dd></div>}{usd.obligationPaidWithoutNewSpending > 0 && <div><dt>Cumplidos sin gasto adicional USD (no duplicados)</dt><dd>{formatCurrency(usd.obligationPaidWithoutNewSpending,"USD")}</dd></div>}</dl></article>
+         <article><h2>Obligaciones</h2><dl><div><dt>Mensuales pendientes</dt><dd>{formatCurrency(dop.monthlyPending, "DOP")}</dd></div><div><dt>No mensuales pendientes</dt><dd>{formatCurrency(dop.nonMonthlyPending, "DOP")}</dd></div><div><dt>Deuda tarjeta DOP</dt><dd>{formatCurrency(dop.endingCardDebt, "DOP")}</dd></div><div><dt>Deuda tarjeta USD</dt><dd>{formatCurrency(usd.endingCardDebt, "USD")}</dd></div></dl></article>
+         <article><h2>Movimientos de efectivo</h2><dl><div><dt>Extras pagados sin crédito</dt><dd>{formatCurrency(dop.dailyCashSpending, "DOP")}</dd></div><div><dt>Salida real por pagos de tarjeta DOP</dt><dd>{formatCurrency(dop.cardPaymentCashOutflow, "DOP")}</dd></div><div><dt>Salida real por pagos de tarjeta USD</dt><dd>{formatCurrency(usd.cardPaymentCashOutflow, "USD")}</dd></div><div><dt>Pago de tarjeta registrado o previsto</dt><dd>{formatCurrency(cardProjection.totalCashCommitmentDopMinor, "DOP")}</dd></div><div><dt>Depósitos a ahorros</dt><dd>{formatCurrency(dop.savingsDeposits, "DOP")}</dd></div></dl></article>
+       </div>
+--- a/src/components/finance/FutureExpensesView.tsx
++++ b/src/components/finance/FutureExpensesView.tsx
+@@ -1,3 +1,7 @@
++import { ObligationResolutionActions } from "./ObligationResolutionActions";
++import type { ResolutionRequest } from "../../lib/obligationResolution";
++import type { Expense } from "../../models/expense";
++import { resolvedPaymentForOccurrence, resolutionLabel } from "../../lib/obligationResolutionMetadata";
+ import { useMemo, useState, type FormEvent } from "react";
+ import { EXPENSE_CATEGORIES, isPredefinedExpenseCategory } from "../../config/financeCategories";
+ import { formatShortDate, toLocalDateKey } from "../../lib/date";
+@@ -93,8 +97,10 @@
+   return <Modal title={`Reservar para ${occurrence.name}`} onClose={onClose}><form className="form-grid" onSubmit={submit}>{!funds.length ? <p className="form-error">No hay fondos activos en {occurrence.currency}.</p> : <><label className="field"><span>Fondo</span><select value={fundId} onChange={(event) => setFundId(event.target.value)}>{funds.map((fund) => <option key={fund.id} value={fund.id}>{fund.name} · Disponible {formatCurrency(getFundBalance(data, fund.id) - getFundAllocated(data, fund.id), fund.currency)}</option>)}</select></label><MoneyField label="Monto a reservar" value={amount} onChange={setAmount} currency={occurrence.currency} /></>}{error && <p className="form-error">{error}</p>}<div className="modal-actions"><button type="button" className="button button-secondary" onClick={onClose}>Cancelar</button><button className="button button-primary" disabled={saving || !funds.length}>Reservar</button></div></form></Modal>;
+ }
+ 
+-export function FutureExpensesView({ data, onSave, onPay, onPostpone, onReopen, onAllocate }: {
++export function FutureExpensesView({ data, expenses, onResolve, onSave, onPay, onPostpone, onReopen, onAllocate }: {
+   data: FinancialData;
++  expenses: Expense[];
++  onResolve: (request: ResolutionRequest) => Promise<void>;
+   onSave: (input: NonMonthlyInput, id?: string) => Promise<void>;
+   onPay: (value: PayModalValue & { sourceType: "nonMonthly"; sourceId: string; currency: Currency }) => Promise<void>;
+   onPostpone: (sourceType: "nonMonthly", sourceId: string, newDueDate: string) => Promise<void>;
+@@ -107,7 +113,7 @@
+   const plans = useMemo(() => Object.values(data.nonMonthlyExpenses).filter((plan) => !plan.archivedAt).sort((a, b) => a.nextDueDate.localeCompare(b.nextDueDate)), [data.nonMonthlyExpenses]); const cards = Object.values(data.creditCards).filter((card) => card.active && !card.archivedAt);
+   const required = (currency: Currency) => occurrences.filter((item) => item.currency === currency && item.status === "upcoming").reduce((total, item) => total + item.expectedAmountMinor, 0); const reserved = (currency: Currency) => occurrences.filter((item) => item.currency === currency && item.status === "upcoming").reduce((total, item) => total + getFutureOccurrenceFunding(data, item).reservedMinor, 0);
+   return <section className="finance-page"><PageHeading eyebrow="Plan futuro" title="Gastos no mensuales" action={<button className="button button-primary heading-action" type="button" onClick={() => setForm("new")}>＋ Agregar</button>} /><p className="period-caption">Próximos 12 meses visibles, aunque todavía no estén dentro del período de alerta.</p><div className="projection-grid"><article className="projection-card"><span>Plan DOP</span><strong>{formatCurrency(required("DOP"), "DOP")}</strong><small>Reservado {formatCurrency(reserved("DOP"), "DOP")} · Falta {formatCurrency(Math.max(0, required("DOP") - reserved("DOP")), "DOP")}</small></article><article className="projection-card"><span>Plan USD</span><strong>{formatCurrency(required("USD"), "USD")}</strong><small>Reservado {formatCurrency(reserved("USD"), "USD")} · Falta {formatCurrency(Math.max(0, required("USD") - reserved("USD")), "USD")}</small></article></div><div className="list-toolbar"><CheckboxField checked={showCompleted} onChange={setShowCompleted} label="Mostrar historial completado" /></div>
+-    {!occurrences.length ? <EmptyPanel title="Sin gastos futuros" text="Registra seguros, renovaciones, mantenimiento y otros pagos conocidos." /> : <div className="finance-list">{occurrences.map((item) => { const plan = data.nonMonthlyExpenses[item.planId]; const funding = getFutureOccurrenceFunding(data, item); const today = toLocalDateKey(); const immediateStatus = deriveDatedStatus(item, today, 0); const warningMonths = plan?.warningMonths ?? data.settings.nonMonthlyWarningMonths; const status = immediateStatus === "upcoming" && isNonMonthlyWarningActive(item, today, warningMonths) ? "dueSoon" : immediateStatus; const fundingLabel = funding.status === "unfunded" ? "Sin fondos" : funding.status === "partial" ? "Parcial" : funding.status === "funded" ? "Cubierto" : "Sobreasignado"; return <article className="finance-row-card" key={item.id}><div className="finance-row-main"><div><div className="row-title-line"><h3>{item.name}</h3><StatusChip status={item.status === "paid" ? "paid" : status} label={item.status === "paid" ? "Pagado" : status === "dueSoon" ? "Planificar" : statusLabel(status)} /><StatusChip status={funding.status} label={fundingLabel} />{item.postponedAt && <StatusChip status="partial" label="Postergado" />}</div><p>Vence {formatShortDate(item.dueDate)} · {recurrenceLabel(plan)}</p>{item.originalDueDate && <small className="postponed-note">Fecha original: {formatShortDate(item.originalDueDate)}</small>}<small>Reservado {formatCurrency(funding.reservedMinor, item.currency)} · Falta {formatCurrency(funding.missingMinor, item.currency)}</small></div><strong>{formatCurrency(item.expectedAmountMinor, item.currency)}</strong></div><div className="row-actions">{item.status === "upcoming" ? <><button className="button button-primary" type="button" onClick={() => { setInitialPayMethod("cash"); setPaying(item); }}>Pagar</button>{item.canPayWithCard && <button className="button button-secondary" type="button" onClick={() => { setInitialPayMethod("creditCard"); setPaying(item); }}>Pagar con tarjeta</button>}<button className="button button-secondary" type="button" onClick={() => setPostponing(item)}>Postergar</button><button className="button button-secondary" type="button" onClick={() => setAllocating(item)}>Reservar</button>{plan && <button className="button button-quiet" type="button" onClick={() => setForm(plan)}>Editar plan</button>}</> : <button className="button button-secondary" type="button" onClick={() => { if (window.confirm("¿Reabrir este gasto y revertir movimientos vinculados?")) void onReopen(item.id); }}>Corregir / reabrir</button>}</div></article>; })}</div>}
++    {!occurrences.length ? <EmptyPanel title="Sin gastos futuros" text="Registra seguros, renovaciones, mantenimiento y otros pagos conocidos." /> : <div className="finance-list">{occurrences.map((item) => { const plan = data.nonMonthlyExpenses[item.planId]; const resolution = resolvedPaymentForOccurrence(data,item); const funding = getFutureOccurrenceFunding(data, item); const today = toLocalDateKey(); const immediateStatus = deriveDatedStatus(item, today, 0); const warningMonths = plan?.warningMonths ?? data.settings.nonMonthlyWarningMonths; const status = immediateStatus === "upcoming" && isNonMonthlyWarningActive(item, today, warningMonths) ? "dueSoon" : immediateStatus; const fundingLabel = funding.status === "unfunded" ? "Sin fondos" : funding.status === "partial" ? "Parcial" : funding.status === "funded" ? "Cubierto" : "Sobreasignado"; return <article className="finance-row-card" key={item.id}><div className="finance-row-main"><div><div className="row-title-line"><h3>{item.name}</h3><StatusChip status={item.status === "paid" ? "paid" : status} label={item.status === "paid" ? "Pagado" : status === "dueSoon" ? "Planificar" : statusLabel(status)} /><StatusChip status={funding.status} label={fundingLabel} />{item.postponedAt && <StatusChip status="partial" label="Postergado" />}</div><p>Vence {formatShortDate(item.dueDate)} · {recurrenceLabel(plan)}</p>{item.originalDueDate && <small className="postponed-note">Fecha original: {formatShortDate(item.originalDueDate)}</small>}<small>Reservado {formatCurrency(funding.reservedMinor, item.currency)} · Falta {formatCurrency(funding.missingMinor, item.currency)}</small>{resolution && <small className="historical-payment-note">{resolutionLabel(resolution)} · {formatCurrency(resolution.amountMinor,resolution.currency)} · {formatShortDate(resolution.paidDate)}{resolution.notes ? ` · ${resolution.notes}` : ""}</small>}{item.status === "cancelled" && item.cancelledReason && <small>{item.cancelledReason}</small>}</div><strong>{formatCurrency(item.expectedAmountMinor, item.currency)}</strong></div><div className="row-actions">{item.status === "upcoming" ? <><button className="button button-primary" type="button" onClick={() => { setInitialPayMethod("cash"); setPaying(item); }}>Pagar</button>{item.canPayWithCard && <button className="button button-secondary" type="button" onClick={() => { setInitialPayMethod("creditCard"); setPaying(item); }}>Pagar con tarjeta</button>}<button className="button button-secondary" type="button" onClick={() => setPostponing(item)}>Postergar</button><button className="button button-secondary" type="button" onClick={() => setAllocating(item)}>Reservar</button>{plan && <button className="button button-quiet" type="button" onClick={() => setForm(plan)}>Editar plan</button>}</> : item.status === "paid" && !resolution ? <button className="button button-secondary" type="button" onClick={() => { if (window.confirm("¿Reabrir este gasto y revertir movimientos vinculados?")) void onReopen(item.id); }}>Corregir / reabrir</button> : null}<ObligationResolutionActions data={data} expenses={expenses} item={item} sourceType="nonMonthly" onResolve={onResolve}/></div></article>; })}</div>}
+     <section className="management-section"><div className="section-title-row"><div><span className="eyebrow">Definiciones</span><h2>Planes configurados</h2></div></div><div className="template-list">{plans.map((plan) => <article key={plan.id}><div><strong>{plan.name}</strong><span>Inicio: {formatShortDate(plan.nextDueDate)} · {recurrenceLabel(plan)}{plan.recurrenceEndDate ? ` · hasta ${formatShortDate(plan.recurrenceEndDate)}` : ""} · {formatCurrency(plan.estimatedAmountMinor, plan.currency)}</span></div><StatusChip status={plan.active ? "paid" : "cancelled"} label={plan.active ? "Activo" : "Completado"} /><div className="inline-actions"><button type="button" onClick={() => setForm(plan)}>Editar</button></div></article>)}</div></section>
+     {form && <FutureExpenseForm data={data} plan={form === "new" ? undefined : form} defaultWarning={data.settings.nonMonthlyWarningMonths} onSave={onSave} onClose={() => setForm(null)} />}{paying && <PayModal title={paying.name} expectedMinor={paying.expectedAmountMinor} currency={paying.currency} canPayWithCard={paying.canPayWithCard} cards={cards as CreditCard[]} data={data} loanId={paying.loanId} savingsMode={paying.category === "Ahorros"} allowSavings initialMethod={initialPayMethod} onClose={() => setPaying(null)} onConfirm={(value) => onPay({ ...value, sourceType: "nonMonthly", sourceId: paying.id, currency: paying.currency })} />}{postponing && <PostponeModal title={postponing.name} currentDueDate={postponing.dueDate} onClose={() => setPostponing(null)} onConfirm={(newDueDate) => onPostpone("nonMonthly", postponing.id, newDueDate)} />}{allocating && <AllocationModal data={data} occurrence={allocating} onAllocate={(fundId, amount) => onAllocate(fundId, allocating.id, amount)} onClose={() => setAllocating(null)} />}
+   </section>;
+--- /dev/null
++++ b/src/components/finance/ObligationResolutionActions.tsx
+@@ -0,0 +1,93 @@
++import { useMemo, useState, type FormEvent } from "react";
++import type { Expense } from "../../models/expense";
++import type { FinancialData } from "../../models/finance";
++import { formatShortDate, toLocalDateKey } from "../../lib/date";
++import { formatCurrency, minorToInput, parseMoneyToCents } from "../../lib/money";
++import { moneyAccountLabel } from "../../lib/moneyLedger";
++import { defaultResolutionRange, resolutionCandidates, resolutionRestriction, searchResolutionCandidates, type Obligation, type ResolutionRequest } from "../../lib/obligationResolution";
++import { resolvedPaymentForOccurrence, resolutionLabel, type ObligationSource } from "../../lib/obligationResolutionMetadata";
++import { Modal, MoneyField } from "./Shared";
++
++interface Props {
++  data: FinancialData; expenses: Expense[]; item: Obligation; sourceType: ObligationSource;
++  onResolve: (request: ResolutionRequest) => Promise<void>;
++}
++type Mode = "menu" | "link" | "external" | "cancel" | "reopen";
++const methodLabel = {cash:"Efectivo",bankTransfer:"Transferencia",debitCard:"Débito",creditCard:"Tarjeta de crédito"};
++
++export function ObligationResolutionActions({data,expenses,item,sourceType,onResolve}: Props) {
++  const [mode,setMode] = useState<Mode|null>(null);
++  const payment = resolvedPaymentForOccurrence(data,item);
++  const reopenable = Boolean(payment || (item.status === "cancelled" && item.cancelledAt));
++  if (item.status !== "upcoming" && !reopenable) return null;
++  return <><button type="button" className="button button-quiet" onClick={()=>setMode(reopenable ? "reopen" : "menu")}>
++    {payment?.obligationResolution === "linked" ? "Desvincular pago" : reopenable ? "Reabrir obligación" : "Más opciones ⋮"}
++  </button>{mode && <ResolutionModal data={data} expenses={expenses} item={item} sourceType={sourceType} mode={mode} setMode={setMode} onResolve={onResolve} onClose={()=>setMode(null)} />}</>;
++}
++
++function ResolutionModal({data,expenses,item,sourceType,onResolve,mode,setMode,onClose}: Props & {mode:Mode; setMode:(value:Mode)=>void;onClose:()=>void}) {
++  const range = defaultResolutionRange(item.dueDate);
++  const [from,setFrom]=useState(range.from), [to,setTo]=useState(range.to);
++  const [query,setQuery]=useState(""),[amountFilter,setAmountFilter]=useState("");
++  const [selected,setSelected]=useState("");
++  const [externalAmount,setExternalAmount]=useState(minorToInput(item.expectedAmountMinor));
++  const [externalDate,setExternalDate]=useState(toLocalDateKey());
++  const [notes,setNotes]=useState("");
++  const [saving,setSaving]=useState(false),[error,setError]=useState("");
++  const restriction=resolutionRestriction(data,item);
++  const payment=resolvedPaymentForOccurrence(data,item);
++  const candidates=useMemo(()=>resolutionCandidates(data,expenses,item),[data,expenses,item]);
++  const filterAmount=amountFilter.trim() ? parseMoneyToCents(amountFilter) : undefined;
++  const invalidAmount=Boolean(amountFilter.trim() && !filterAmount);
++  const results=useMemo(()=>invalidAmount || (from && to && from>to) ? [] : searchResolutionCandidates(candidates,item,from,to,query,filterAmount || undefined),[candidates,item,from,to,query,filterAmount,invalidAmount]);
++  const chosen=results.find(c=>`${c.source}:${c.id}`===selected);
++  const submit=async(event:FormEvent)=>{
++    event.preventDefault(); if(saving || restriction || mode==="menu") return;
++    setError("");
++    const base={sourceType,sourceId:item.id};
++    let request:ResolutionRequest;
++    if(mode==="link") {if(!chosen) return setError("Selecciona un gasto existente.");request={...base,kind:"link",spendingSource:chosen.source,spendingId:chosen.id};}
++    else if(mode==="external") {const amountMinor=parseMoneyToCents(externalAmount);if(!amountMinor) return setError("Indica el monto pagado.");request={...base,kind:"external",amountMinor,date:externalDate,notes};}
++    else if(mode==="cancel") request={...base,kind:"cancel",reason:notes};
++    else request={...base,kind:"reopen"};
++    setSaving(true);
++    try {await onResolve(request);onClose();} catch(reason){setError(reason instanceof Error ? reason.message : "No se pudo guardar la resolución.");} finally{setSaving(false);}
++  };
++  const chooseMode=(next:Mode)=>{setMode(next);setError("");setNotes("");};
++  return <Modal title={item.name} onClose={()=>{if(!saving) onClose();}} wide>
++    <form className="form-grid" onSubmit={submit}>
++      <p className="privacy-note">Vencimiento: {formatShortDate(item.dueDate)} · Previsto: {formatCurrency(item.expectedAmountMinor,item.currency)}</p>
++      {restriction && <p className="form-error">{restriction}</p>}
++      {mode==="menu" && <>
++        <button type="button" className="button button-primary" disabled={Boolean(restriction)} onClick={()=>chooseMode("link")}>Vincular pago existente</button>
++        <button type="button" className="button button-secondary" disabled={Boolean(restriction)} onClick={()=>chooseMode("external")}>Marcar como pagada externamente</button>
++        <button type="button" className="button button-quiet danger-text" disabled={Boolean(restriction)} onClick={()=>chooseMode("cancel")}>Cancelar obligación (no aplica)</button>
++        <p className="privacy-note">Estas opciones no retiran dinero de tus cuentas. Para un pago nuevo, utiliza Pagar.</p>
++      </>}
++      {mode==="link" && <>
++        <p className="privacy-note">Busca el gasto que ya registraste. El monto puede ser diferente al previsto. Solo se muestran compras o gastos registrados en {item.currency} que no cubren otra obligación ni una meta de compra.</p>
++        <div className="form-columns"><label className="field"><span>Desde</span><input type="date" value={from} onChange={e=>{setFrom(e.target.value);setSelected("");}}/></label><label className="field"><span>Hasta</span><input type="date" value={to} onChange={e=>{setTo(e.target.value);setSelected("");}}/></label></div>
++        <button type="button" className="button button-quiet" onClick={()=>{setFrom("");setTo("");setSelected("");}}>Buscar en todas las fechas</button>
++        <label className="field"><span>Buscar por descripción o categoría</span><input type="search" value={query} onChange={e=>{setQuery(e.target.value);setSelected("");}} placeholder="Nombre del gasto, comercio, categoría…"/></label>
++        <MoneyField label="Filtrar por monto exacto (opcional)" currency={item.currency} required={false} value={amountFilter} onChange={v=>{setAmountFilter(v);setSelected("");}}/>
++        {invalidAmount && <p className="form-error">El monto del filtro no es válido.</p>}
++        {from && to && from>to && <p className="form-error">El rango de fechas no es válido.</p>}
++        <strong>{results.length} coincidencia(s), ordenadas por similitud</strong>
++        {!results.length && <p className="muted-panel">No hay gastos elegibles. Amplía las fechas o elimina los filtros.</p>}
++        <div className="finance-list" style={{maxHeight:"42vh",overflowY:"auto"}}>{results.map(c=>{
++          const key=`${c.source}:${c.id}`;
++          const origin=c.cardId ? data.creditCards[c.cardId]?.name : c.accountId ? moneyAccountLabel(c.accountId,data) : undefined;
++          return <label key={key} className="checkbox-field" style={{padding:"10px",border:"1px solid #d8ddd9",borderRadius:"12px",alignItems:"start"}}>
++            <input type="radio" name="existing-obligation-payment" checked={selected===key} onChange={()=>setSelected(key)}/><span><strong>{c.name} · {formatCurrency(c.amountMinor,c.currency)}</strong><small>{formatShortDate(c.date)} · {c.category || "Sin categoría"}</small><small>{methodLabel[c.method]}{origin ? ` · ${origin}` : ""}</small></span>
++          </label>;
++        })}</div>
++        {chosen && <div className="muted-panel"><strong>Se vinculará {formatCurrency(chosen.amountMinor,chosen.currency)}</strong><p>La obligación quedará pagada. No se registrará otro gasto ni se cambiarán los saldos.</p></div>}
++      </>}
++      {mode==="external" && <><p className="privacy-note">Utiliza esta opción solo si un tercero pagó la obligación y no existe una salida de dinero propia. El monto se registra para el presupuesto, no como gasto del hogar.</p><MoneyField label="Monto realmente pagado por el tercero" currency={item.currency} value={externalAmount} onChange={setExternalAmount}/><label className="field"><span>Fecha de pago</span><input required type="date" max={toLocalDateKey()} value={externalDate} onChange={e=>setExternalDate(e.target.value)}/></label><label className="field"><span>Motivo / quién pagó (opcional)</span><textarea value={notes} onChange={e=>setNotes(e.target.value)}/></label></>}
++      {mode==="cancel" && <><p className="privacy-note">Se cancelará únicamente esta obligación porque no necesitaste pagarla. El historial se conservará y no se eliminarán los otros vencimientos del plan.</p><label className="field"><span>Motivo de cancelación (opcional)</span><textarea value={notes} onChange={e=>setNotes(e.target.value)}/></label></>}
++      {mode==="reopen" && <p className="privacy-note">{payment ? `${resolutionLabel(payment)} · ${formatCurrency(payment.amountMinor,payment.currency)} · ${formatShortDate(payment.paidDate)}. ` : "Esta obligación fue cancelada. "}Volverá a estar pendiente. No se eliminará ni se revertirá ningún movimiento monetario original.</p>}
++      {error && <p role="alert" className="form-error">{error}</p>}
++      <div className="modal-actions"><button type="button" className="button button-secondary" disabled={saving} onClick={mode==="menu" || mode==="reopen" ? onClose : ()=>chooseMode("menu")}>{mode==="menu" || mode==="reopen" ? "Cerrar" : "Volver"}</button>{mode!=="menu" && <button className="button button-primary" disabled={saving || Boolean(restriction) || (mode==="link"&&!chosen)}>{saving ? "Guardando…" : mode==="link" ? "Confirmar vínculo" : mode==="external" ? "Confirmar pago externo" : mode==="cancel" ? "Confirmar cancelación" : "Confirmar reapertura"}</button>}</div>
++    </form>
++  </Modal>;
++}
+--- a/src/components/finance/SettingsView.tsx
++++ b/src/components/finance/SettingsView.tsx
+@@ -181,7 +181,7 @@
+ 
+     <section className="settings-card">
+       <h2>Aplicación</h2>
+-      <dl className="settings-details"><div><dt>Versión</dt><dd>2.7.2</dd></div><div><dt>Esquema de datos</dt><dd>1</dd></div>{data.settings.trackingStartDate && <div><dt>Seguimiento exacto desde</dt><dd>{formatShortDate(data.settings.trackingStartDate)}</dd></div>}{Object.values(data.savingsAccountReconciliations).some((item) => item.status === "completed") && <div><dt>Cuentas y ahorros</dt><dd>Unificados</dd></div>}<div><dt>Cambios por sincronizar</dt><dd>{syncPendingCount}</dd></div><div><dt>Desarrollo</dt><dd>Puerto 42871</dd></div><div><dt>Vista previa</dt><dd>Puerto 42872</dd></div></dl>
++      <dl className="settings-details"><div><dt>Versión</dt><dd>2.8.0</dd></div><div><dt>Esquema de datos</dt><dd>1</dd></div>{data.settings.trackingStartDate && <div><dt>Seguimiento exacto desde</dt><dd>{formatShortDate(data.settings.trackingStartDate)}</dd></div>}{Object.values(data.savingsAccountReconciliations).some((item) => item.status === "completed") && <div><dt>Cuentas y ahorros</dt><dd>Unificados</dd></div>}<div><dt>Cambios por sincronizar</dt><dd>{syncPendingCount}</dd></div><div><dt>Desarrollo</dt><dd>Puerto 42871</dd></div><div><dt>Vista previa</dt><dd>Puerto 42872</dd></div></dl>
+       <div className="settings-actions">{canInstall && <button className="button button-secondary" type="button" onClick={() => void onInstall()}>Instalar aplicación</button>}<button className="button button-quiet danger-text" type="button" onClick={() => { if (window.confirm("¿Cerrar la sesión guardada en este dispositivo?")) void onLogout(); }}>Cerrar sesión</button></div>
+     </section>
+ 
+--- a/src/hooks/useFinanceActions.ts
++++ b/src/hooks/useFinanceActions.ts
+@@ -1,3 +1,4 @@
++import { assertSpendingNotLinked, isResolutionPayment } from "../lib/obligationResolutionMetadata";
+ import { resolveTransferAmounts } from "../lib/transferAmounts";
+ import { useMemo } from "react";
+ import { validatePastDate } from "../lib/financialReview";
+@@ -645,7 +646,8 @@
+               .some((item) => item.planId === plan.id && item.id !== occurrence.id && item.status === "upcoming");
+             if (!hasOtherPending) updates[`nonMonthlyExpenses/${plan.id}`] = { ...plan, ...meta(plan), active: false, archivedAt: now };
+           }
+-        } else {
++        } else if (plan.nextDueDate === occurrence.dueDate || plan.nextDueDate === occurrence.originalDueDate) {
++          // Paying a reopened historical occurrence must not advance a later scheduled due date.
+           const nextDue = nextOccurrenceDate(
+             plan.nextDueDate,
+             plan.recurrenceKind as Exclude<NonMonthlyRecurrenceKind, "weekdays">,
+@@ -665,6 +667,7 @@
+     if (!occurrence?.paymentId) return;
+     const payment = data.payments[occurrence.paymentId];
+     if (!payment) return;
++    if (isResolutionPayment(payment)) throw new Error("Usa Desvincular / reabrir en la obligación. El gasto original se conservará.");
+     const now = new Date().toISOString();
+     const occurrencePath = sourceType === "monthly" ? "monthlyOccurrences" : "nonMonthlyOccurrences";
+     const updates: Record<string, unknown> = {
+@@ -1802,6 +1805,7 @@
+   const reverseCardTransaction = bindAction(async (id: string) => {
+     const transaction = data.cardTransactions[id];
+     if (!transaction || transaction.reversedAt) return;
++    assertSpendingNotLinked(data,"cardTransaction",id);
+     if (transaction.linkedPaymentId) throw new Error("Reabre la obligación vinculada para revertir este cargo.");
+     if (transaction.linkedDailyExpenseId) throw new Error("Edita o elimina este gasto desde Historial para mantener ambos registros sincronizados.");
+     const now = new Date().toISOString();
+@@ -2105,7 +2109,7 @@
+     cardId?: string,
+   ) => {
+     const payment = data.payments[paymentId];
+-    if (!payment || payment.reversedAt || !payment.historical) throw new Error("El pago histórico ya no está disponible.");
++    if (!payment || payment.reversedAt || !payment.historical || isResolutionPayment(payment)) throw new Error("El pago histórico ya no está disponible.");
+     if (method === "creditCard") {
+       if (!cardId || !data.creditCards[cardId]) throw new Error("Selecciona la tarjeta usada para este pago histórico.");
+     } else {
+--- a/src/lib/financialCalculations.ts
++++ b/src/lib/financialCalculations.ts
+@@ -1,3 +1,4 @@
++import { isResolutionPayment, resolvedPaymentForOccurrence } from "./obligationResolutionMetadata";
+ import type { Expense } from "../models/expense";
+ import type {
+   CardTransaction,
+@@ -390,6 +391,8 @@
+   dailyCashSpending: number;
+   dailyCardSpending: number;
+   monthlyPaid: number;
++  /** Fulfilled budget amounts already recorded elsewhere or paid externally; excluded from household spending. */
++  obligationPaidWithoutNewSpending: number;
+   monthlyPending: number;
+   nonMonthlyPaid: number;
+   nonMonthlyPending: number;
+@@ -467,7 +470,7 @@
+   );
+   const cashPaidObligations = payments.filter((payment) => payment.method !== "creditCard" && !payment.historical)
+     .reduce((total, payment) => total + payment.amountMinor, 0);
+-  const historicalBudgetCommitments = payments.filter((payment) => payment.historical
++  const historicalBudgetCommitments = payments.filter((payment) => payment.historical && !isResolutionPayment(payment)
+     && payment.historicalSource !== "creditCardOpeningBalance")
+     .reduce((total, payment) => total + payment.amountMinor, 0);
+   const cardPaymentTotal = cardPayments.reduce(
+@@ -490,7 +493,8 @@
+     .at(-1) || "0000-00-00";
+   const endingCardDebt = Object.keys(data.creditCards)
+     .reduce((total, cardId) => total + getCardDebtAtDate(data, cardId, currency, reportEndDate), 0);
+-  const spending = dailySpending + monthlyPaid + nonMonthlyPaid + manualCardSpending + bankFees;
++  const obligationPaidWithoutNewSpending = [...monthly, ...nonMonthly].reduce((sum,item) => sum + (item.status === "paid" && resolvedPaymentForOccurrence(data,item) ? item.actualAmountMinor ?? item.expectedAmountMinor : 0),0);
++  const spending = dailySpending + monthlyPaid + nonMonthlyPaid - obligationPaidWithoutNewSpending + manualCardSpending + bankFees;
+   const cashFlow = receivedIncome - dailyCashSpending - cashPaidObligations - cardPaymentCashOutflow - bankFees - savingsDeposits + savingsWithdrawals;
+   const planningIncome = income.reduce(
+     (total, item) => total + (item.status === "received" ? item.actualAmountMinor ?? item.expectedAmountMinor : item.expectedAmountMinor),
+@@ -508,6 +512,7 @@
+     dailyCashSpending,
+     dailyCardSpending,
+     monthlyPaid,
++    obligationPaidWithoutNewSpending,
+     monthlyPending,
+     nonMonthlyPaid,
+     nonMonthlyPending,
+--- a/src/lib/financialIntegrity.ts
++++ b/src/lib/financialIntegrity.ts
+@@ -1,3 +1,4 @@
++import { isNonMonetaryResolutionPayment, isResolutionPayment } from "./obligationResolutionMetadata";
+ import { assertOpenHistoryUpdates } from "./openCycles";
+ import type { FinancialData, RecordMetadata } from "../models/finance";
+ import { getCardCurrentDebt, getFundAllocated, getFundBalance, getPurchaseGoalReserved } from "./financialCalculations";
+@@ -52,8 +53,31 @@
+     if (bank.id !== bankId || !bank.name.trim() || typeof bank.active !== "boolean") return false;
+   }
+   const activePaymentKeys = new Set<string>();
++  const linkedSpendingKeys = new Set<string>();
+   for (const payment of Object.values(candidate.payments)) {
+     if (payment.reversedAt) continue;
++    if (isResolutionPayment(payment)) {
++      if (!isNonMonetaryResolutionPayment(payment) || payment.reportingExactDate !== payment.paidDate || !Number.isSafeInteger(payment.amountMinor) || payment.amountMinor <= 0) return false;
++      const occurrence = (payment.sourceType === "monthly" ? candidate.monthlyOccurrences : candidate.nonMonthlyOccurrences)[payment.sourceId];
++      if (!occurrence || occurrence.status !== "paid" || occurrence.paymentId !== payment.id || occurrence.actualAmountMinor !== payment.amountMinor || occurrence.currency !== payment.currency) return false;
++      if (payment.obligationResolution === "linked") {
++        const source = payment.linkedSpendingSource, id = payment.linkedSpendingId;
++        if (!id || (source !== "expense" && source !== "cardTransaction")) return false;
++        const key = `${source}:${id}`;
++        if (linkedSpendingKeys.has(key)) return false;
++        linkedSpendingKeys.add(key);
++        if (source === "expense") {
++          // Legacy /expenses records are outside this root and were verified at selection time.
++          const expense = candidate.managedExpenses[id];
++          if (expense && (expense.deletedAt || expense.status !== "transferred" || (expense.currency || "DOP") !== payment.currency || expense.occurredDate !== payment.paidDate || expense.unitPriceCents * expense.quantity !== payment.amountMinor)) return false;
++          if (Object.values(candidate.purchaseGoals).some(g => g.linkedDailyExpenseId === id)) return false;
++        } else {
++          const card = candidate.cardTransactions[id];
++          if (!card || card.reversedAt || card.type !== "charge" || card.affectsCurrentBalance === false || card.linkedPaymentId || card.linkedDailyExpenseId || card.linkedPurchaseGoalId || card.currency !== payment.currency || card.transactionDate !== payment.paidDate || card.amountMinor !== payment.amountMinor) return false;
++          if (Object.values(candidate.purchaseGoals).some(g => g.linkedCardTransactionId === id)) return false;
++        }
++      } else if (payment.linkedSpendingSource || payment.linkedSpendingId) return false;
++    } else if (payment.obligationResolution || payment.linkedSpendingSource || payment.linkedSpendingId) return false;
+     if (payment.historical) {
+       if (!payment.historicalSource
+         || !["unknown", "creditCardOpeningBalance", "cashOrBankBeforeTracking"].includes(payment.historicalSource)
+--- a/src/lib/movementEditing.ts
++++ b/src/lib/movementEditing.ts
+@@ -1,3 +1,4 @@
++import { assertSpendingNotLinked, isResolutionPayment } from "./obligationResolutionMetadata";
+ import type { Expense, ExpenseEditableFields } from "../models/expense";
+ import type { Currency, FinancialData, PaymentMethod } from "../models/finance";
+ import type { AppUserDefinition } from "../config/appUsers";
+@@ -26,6 +27,7 @@
+   return [...merged.values()].filter(e => !e.deletedAt);
+ };
+ export async function buildExpenseUpdates(data: FinancialData, user: AppUserDefinition, expense: Expense, remove = false): Promise<Record<string, unknown>> {
++  assertSpendingNotLinked(data,"expense",expense.id);
+   validatePastDate(expense.occurredDate);
+   if (!remove && (!expense.category?.trim() || !expense.name.trim() || !expense.paymentMethod || !Number.isSafeInteger(expense.unitPriceCents) || expense.unitPriceCents <= 0 || !Number.isSafeInteger(expense.quantity) || expense.quantity < 1)) throw new Error("Completa nombre, monto, cantidad, categoría y forma de pago.");
+   const old = data.managedExpenses[expense.id];
+@@ -59,6 +61,7 @@
+   if (target.source === "payment") {
+     const p = data.payments[target.sourceId];
+     if (!p || p.reversedAt) throw new Error("El pago ya no está disponible.");
++    if (isResolutionPayment(p)) throw new Error("Gestiona esta resolución desde la obligación original; no es un movimiento de dinero.");
+     const group = p.sourceType === "monthly" ? "monthlyOccurrences" : "nonMonthlyOccurrences";
+     const occurrence = data[group][p.sourceId];
+     if (!occurrence) throw new Error("No se encontró la obligación original.");
+--- /dev/null
++++ b/src/lib/obligationResolution.test.ts
+@@ -0,0 +1,78 @@
++import { describe, expect, it } from "vitest";
++import { createEmptyFinancialData, applyFinancialUpdates } from "./financialState";
++import { buildObligationResolutionUpdates, defaultResolutionRange, resolutionCandidates, searchResolutionCandidates, type ResolutionRequest } from "./obligationResolution";
++import { isResolutionOnlyPatch } from "./obligationResolutionMetadata";
++import { buildClosing, balancesAt, closingNeedsReview, reviewMeta } from "./financialReview";
++import { prepareReviewedUpdates } from "./reviewedUpdates";
++import { calculateReportTotals } from "./financialCalculations";
++import { buildSpendingHistory, getSpendingTotals } from "./spendingHistory";
++import { isFinanciallyConsistent } from "./financialIntegrity";
++import type { Expense } from "../models/expense";
++const actor = "test-user";
++const meta = reviewMeta(actor);
++const e: Expense = {id:"therapy",name:"Terapia brazos Andrés",category:"Salud",currency:"DOP",unitPriceCents:62400,quantity:1,occurredDate:"2026-08-20",occurredAt:"2026-08-20T12:00:00Z",status:"transferred",paymentMethod:"cash",moneyAccountId:"cash",createdAt:meta.createdAt,updatedAt:meta.updatedAt};
++function fixture() {
++  const d = createEmptyFinancialData();
++  d.moneyAccounts.cash = {id:"cash",kind:"cash",name:"Efectivo",currency:"DOP",openingBalanceMinor:100000,openingDate:"2026-08-15",active:true,...meta};
++  d.monthlyOccurrences.bill = {id:"bill",name:"Terapia brazos",category:"Salud",currency:"DOP",expectedAmountMinor:65000,dueDate:"2026-08-21",financialMonth:"2026-08",quincena:1,status:"upcoming",canPayWithCard:true,oneTime:true,...meta};
++  return d;
++}
++function resolve(d:ReturnType<typeof fixture>,r:ResolutionRequest,expenses:Expense[]=[e]) {
++  const patch = buildObligationResolutionUpdates(d,expenses,r,actor);
++  expect(isResolutionOnlyPatch(d,patch)).toBe(true);
++  const result = applyFinancialUpdates(d,prepareReviewedUpdates(d,patch,actor,{warn:()=>{},confirm:()=>true}));
++  expect(isFinanciallyConsistent(result)).toBe(true);
++  return result;
++}
++const link:ResolutionRequest = {sourceType:"monthly",sourceId:"bill",kind:"link",spendingSource:"expense",spendingId:e.id};
++describe("Obligation resolution without additional monetary movements",()=>{
++  it("ranks similar expenses and respects dates, currency and amount",()=>{
++    const d=fixture(), item=d.monthlyOccurrences.bill;
++    const candidates=resolutionCandidates(d,[e,{...e,id:"other",name:"Comida",category:"Comida",unitPriceCents:2000},{...e,id:"usd",currency:"USD"},{...e,id:"pending",status:"pending"}],item);
++    const range=defaultResolutionRange(item.dueDate);
++    expect(searchResolutionCandidates(candidates,item,range.from,range.to," ").map(c=>c.id)).toEqual([e.id,"other"]);
++    expect(searchResolutionCandidates(candidates,item,"2026-08-21","2026-08-22","")).toHaveLength(0);
++    expect(searchResolutionCandidates(candidates,item,"","","andres",62400).map(c=>c.id)).toEqual([e.id]);
++  });
++  it("links actual amount without duplicating spending or changing a valid closing; unlink preserves expense",()=>{
++    let d=fixture(); const c=buildClosing(d,"2026-08",1,{"account:cash":100000},"",actor); d.cycleClosings[c.id]=c;
++    const before=balancesAt(d,c.cutoff);
++    d=resolve(d,link);
++    expect(d.monthlyOccurrences.bill.actualAmountMinor).toBe(62400);
++    expect(d.monthlyOccurrences.bill.status).toBe("paid");
++    expect(balancesAt(d,c.cutoff)).toEqual(before);
++    expect(closingNeedsReview(d,d.cycleClosings[c.id])).toBe(false);
++    expect(calculateReportTotals(d,[e],["2026-08"],1,"DOP").spending).toBe(62400);
++    expect(getSpendingTotals(buildSpendingHistory(d,[e])).total.DOP).toBe(62400);
++    expect(resolutionCandidates(d,[e],d.monthlyOccurrences.bill)).toHaveLength(0);
++    d=resolve(d,{sourceType:"monthly",sourceId:"bill",kind:"reopen"});
++    expect(d.monthlyOccurrences.bill.status).toBe("upcoming");
++    expect(getSpendingTotals(buildSpendingHistory(d,[e])).total.DOP).toBe(62400);
++    expect(closingNeedsReview(d,d.cycleClosings[c.id])).toBe(false);
++  });
++  it("prevents a second obligation from using an already linked expense",()=>{
++    const d=resolve(fixture(),link); d.monthlyOccurrences.second={...fixture().monthlyOccurrences.bill,id:"second"};
++    expect(()=>buildObligationResolutionUpdates(d,[e],{...link,sourceId:"second"},actor)).toThrow();
++  });
++  it("records external payment without household spending",()=>{
++    const d=resolve(fixture(),{sourceType:"monthly",sourceId:"bill",kind:"external",amountMinor:65000,date:"2026-08-21",notes:"Tercero"},[]);
++    const totals=calculateReportTotals(d,[],["2026-08"],1,"DOP");
++    expect(totals.monthlyPaid).toBe(65000); expect(totals.spending).toBe(0); expect(getSpendingTotals(buildSpendingHistory(d,[])).total.DOP).toBe(0);
++  });
++  it("cancels and reopens an individual occurrence without a payment",()=>{
++    let d=resolve(fixture(),{sourceType:"monthly",sourceId:"bill",kind:"cancel",reason:"No aplica"});
++    expect(d.monthlyOccurrences.bill.status).toBe("cancelled"); expect(Object.keys(d.payments)).toHaveLength(0);
++    d=resolve(d,{sourceType:"monthly",sourceId:"bill",kind:"reopen"}); expect(d.monthlyOccurrences.bill.status).toBe("upcoming");
++  });
++  it("keeps the other non-monthly sessions and the recurrence active",()=>{
++    const d=fixture();
++    d.nonMonthlyExpenses.plan={id:"plan",name:"Terapia",category:"Salud",currency:"DOP",estimatedAmountMinor:62400,nextDueDate:"2026-08-20",recurrenceKind:"days",recurrenceInterval:1,recurrenceEndDate:"2026-08-21",warningMonths:1,active:true,canPayWithCard:true,...meta};
++    const first={id:"plan_2026-08-20",planId:"plan",name:"Terapia",category:"Salud",currency:"DOP" as const,expectedAmountMinor:62400,dueDate:"2026-08-20",status:"upcoming" as const,canPayWithCard:true,...meta};
++    d.nonMonthlyOccurrences[first.id]=first;
++    d.nonMonthlyOccurrences["plan_2026-08-21"]={...first,id:"plan_2026-08-21",dueDate:"2026-08-21"};
++    const next=resolve(d,{sourceType:"nonMonthly",sourceId:first.id,kind:"link",spendingSource:"expense",spendingId:e.id});
++    expect(next.nonMonthlyExpenses.plan.active).toBe(true);
++    expect(next.nonMonthlyOccurrences["plan_2026-08-21"].status).toBe("upcoming");
++    expect(calculateReportTotals(next,[e],["2026-08"],1,"DOP").spending).toBe(62400);
++  });
++});
+--- /dev/null
++++ b/src/lib/obligationResolution.ts
+@@ -0,0 +1,125 @@
++import type { Expense } from "../models/expense";
++import type { Currency, FinancialData, MonthlyExpenseOccurrence, NonMonthlyOccurrence, Payment, PaymentMethod, NonMonthlyRecurrenceKind } from "../models/finance";
++import { addDaysToDateKey, nextOccurrenceDate } from "./financeDates";
++import { getNonMonthlyPlanOccurrenceDates, isExpandedNonMonthlyPlan } from "./financialGeneration";
++import { reviewMeta, validatePastDate } from "./financialReview";
++import { createId } from "./id";
++import { toLocalDateKey } from "./date";
++import { linkedSpendingPayment, resolvedPaymentForOccurrence, type LinkedSpendingSource, type ObligationSource } from "./obligationResolutionMetadata";
++
++export type Obligation = MonthlyExpenseOccurrence | NonMonthlyOccurrence;
++export type ResolutionRequest = { sourceType: ObligationSource; sourceId: string } & (
++  { kind: "link"; spendingSource: LinkedSpendingSource; spendingId: string }
++  | { kind: "external"; amountMinor: number; date: string; notes: string }
++  | { kind: "cancel"; reason: string }
++  | { kind: "reopen" }
++);
++export interface ResolutionCandidate {
++  source: LinkedSpendingSource; id: string; name: string; category?: string;
++  date: string; amountMinor: number; currency: Currency; method: PaymentMethod; accountId?: string; cardId?: string;
++}
++
++export function resolutionCandidates(data: FinancialData, expenses: Expense[], occurrence: Obligation): ResolutionCandidate[] {
++  const candidates: ResolutionCandidate[] = [];
++  const goalExpenses = new Set(Object.values(data.purchaseGoals).map(g => g.linkedDailyExpenseId).filter(Boolean));
++  const goalCards = new Set(Object.values(data.purchaseGoals).map(g => g.linkedCardTransactionId).filter(Boolean));
++  for (const e of expenses) {
++    const currency = e.currency || "DOP";
++    if (e.deletedAt || e.status !== "transferred" || currency !== occurrence.currency || e.category === "Ahorros" || goalExpenses.has(e.id) || linkedSpendingPayment(data, "expense", e.id)) continue;
++    const amountMinor = e.unitPriceCents * e.quantity;
++    if (!Number.isSafeInteger(amountMinor) || amountMinor <= 0) continue;
++    const linkedCard = Object.values(data.cardTransactions).find(t => t.linkedDailyExpenseId === e.id && !t.reversedAt);
++    candidates.push({source:"expense", id:e.id, name:e.name, category:e.category, date:e.occurredDate, amountMinor, currency,
++      method:e.paymentMethod === "creditCard" ? "creditCard" : e.paymentMethod === "debit" ? "debitCard" : e.paymentMethod === "transfer" ? "bankTransfer" : "cash",
++      accountId:e.moneyAccountId, cardId:linkedCard?.cardId});
++  }
++  for (const t of Object.values(data.cardTransactions)) {
++    if (t.type !== "charge" || t.currency !== occurrence.currency || t.reversedAt || t.affectsCurrentBalance === false || t.linkedDailyExpenseId || t.linkedPaymentId || t.linkedPurchaseGoalId || goalCards.has(t.id) || t.category === "Ahorros" || linkedSpendingPayment(data, "cardTransaction", t.id)) continue;
++    if (!Number.isSafeInteger(t.amountMinor) || t.amountMinor <= 0) continue;
++    candidates.push({source:"cardTransaction",id:t.id,name:t.description,category:t.category,date:t.transactionDate,amountMinor:t.amountMinor,currency:t.currency,method:"creditCard",cardId:t.cardId});
++  }
++  return candidates;
++}
++const normalize = (value: string) => value.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().trim();
++export function searchResolutionCandidates(candidates: ResolutionCandidate[], occurrence: Obligation, from: string, to: string, query: string, amountMinor?: number): ResolutionCandidate[] {
++  const words = normalize(occurrence.name).split(/[^a-z0-9]+/).filter(w => w.length >= 3);
++  const score = (c: ResolutionCandidate) => {
++    const text = normalize(c.name);
++    const nameScore = words.filter(w => text.includes(w)).length / Math.max(1,words.length);
++    const dateGap = Math.abs(Date.parse(c.date) - Date.parse(occurrence.dueDate)) / 86400000;
++    const amountGap = Math.abs(c.amountMinor - occurrence.expectedAmountMinor) / Math.max(1, occurrence.expectedAmountMinor);
++    return 5 * nameScore + (c.category && c.category === occurrence.category ? 2 : 0) + 4 / (1 + amountGap * 4) + 2 / (1 + dateGap);
++  };
++  const terms = normalize(query).split(/\s+/).filter(Boolean);
++  return candidates.filter(c => (!from || c.date >= from) && (!to || c.date <= to) && (amountMinor === undefined || c.amountMinor === amountMinor)
++    && terms.every(w => normalize(`${c.name} ${c.category || ""}`).includes(w)))
++    .sort((a,b) => score(b)-score(a) || b.date.localeCompare(a.date) || a.id.localeCompare(b.id));
++}
++export const defaultResolutionRange = (date: string) => ({from:addDaysToDateKey(date,-7),to:addDaysToDateKey(date,7)});
++
++/** Existing loans, goals and allocated savings have additional accounting dependencies. Do not silently release or consume them. */
++export function resolutionRestriction(data: FinancialData, item: Obligation): string | undefined {
++  if (item.loanId) return "Esta obligación está vinculada a un préstamo; utiliza su flujo de pago para registrar el capital e intereses.";
++  if ("sourcePurchaseGoalId" in item && item.sourcePurchaseGoalId) return "Esta obligación está vinculada a una meta de compra; resuélvela desde la meta.";
++  if (item.category === "Ahorros") return "Esta obligación corresponde a ahorros; utiliza su flujo de depósito.";
++  if (Object.values(data.savingsAllocations).some(a => a.obligationType === "nonMonthly" && a.obligationId === item.id && a.active && !a.releasedAt && !a.consumedAt)) return "Libera o gestiona primero los fondos reservados para esta obligación.";
++  return undefined;
++}
++
++function scheduleUpdates(data: FinancialData, item: NonMonthlyOccurrence, reopen: boolean, actor: string, now: string): Record<string, unknown> {
++  const plan = data.nonMonthlyExpenses[item.planId];
++  if (!plan) throw new Error("No se encontró el plan de esta obligación.");
++  const path = `nonMonthlyExpenses/${plan.id}`;
++  if (isExpandedNonMonthlyPlan(plan)) {
++    if (reopen) return plan.archivedAt || !plan.active ? {[path]:{...plan,active:true,archivedAt:undefined,...reviewMeta(actor,plan)}} : {};
++    // Don't archive a bounded plan if another scheduled session still needs generation or payment.
++    const others = getNonMonthlyPlanOccurrenceDates(plan,toLocalDateKey()).some(date => {
++      const id = `${plan.id}_${date}`;
++      return id !== item.id && (!data.nonMonthlyOccurrences[id] || data.nonMonthlyOccurrences[id].status === "upcoming");
++    }) || Object.values(data.nonMonthlyOccurrences).some(o => o.planId === plan.id && o.id !== item.id && o.status === "upcoming");
++    return plan.recurrenceEndDate && !others ? {[path]:{...plan,active:false,archivedAt:now,...reviewMeta(actor,plan)}} : {};
++  }
++  if (!reopen) {
++    // A historical occurrence must not advance an already advanced schedule.
++    if (plan.nextDueDate !== item.dueDate && plan.nextDueDate !== item.originalDueDate) return {};
++    const next = nextOccurrenceDate(plan.nextDueDate,plan.recurrenceKind as Exclude<NonMonthlyRecurrenceKind,"weekdays">,plan.recurrenceInterval);
++    return {[path]:next ? {...plan,nextDueDate:next,...reviewMeta(actor,plan)} : {...plan,active:false,archivedAt:now,...reviewMeta(actor,plan)}};
++  }
++  const anchor = item.originalDueDate || item.dueDate;
++  // Reopen only this occurrence. An already generated or paid next occurrence is never deleted or rewound.
++  if (plan.nextDueDate !== anchor && plan.nextDueDate !== item.dueDate) return {};
++  return plan.active && !plan.archivedAt ? {} : {[path]:{...plan,active:true,archivedAt:undefined,...reviewMeta(actor,plan)}};
++}
++
++export function buildObligationResolutionUpdates(data: FinancialData, expenses: Expense[], request: ResolutionRequest, actor: string): Record<string, unknown> {
++  const group = request.sourceType === "monthly" ? "monthlyOccurrences" : "nonMonthlyOccurrences";
++  const item = data[group][request.sourceId];
++  if (!item) throw new Error("La obligación ya no está disponible.");
++  const restriction = resolutionRestriction(data,item);
++  if (restriction) throw new Error(restriction);
++  const path = `${group}/${item.id}`;
++  const now = new Date().toISOString();
++  const metadata = reviewMeta(actor,item);
++  const schedule = (reopen: boolean) => request.sourceType === "nonMonthly" ? scheduleUpdates(data,item as NonMonthlyOccurrence,reopen,actor,now) : {};
++  if (request.kind === "reopen") {
++    const payment = resolvedPaymentForOccurrence(data,item);
++    if (!payment && !(item.status === "cancelled" && item.cancelledAt)) throw new Error("Esta obligación no tiene una resolución que pueda revertirse aquí.");
++    return {...schedule(true),[path]:{...item,status:"upcoming",actualAmountMinor:undefined,paymentId:undefined,completedAt:undefined,cancelledAt:undefined,cancelledReason:undefined,...metadata},
++      ...(payment ? {[`payments/${payment.id}`]:{...payment,reversedAt:now,...reviewMeta(actor,payment)}} : {})};
++  }
++  if (item.status !== "upcoming" || item.paymentId || Object.values(data.payments).some(p=>!p.reversedAt && p.sourceType===request.sourceType && p.sourceId===item.id)) throw new Error("La obligación ya fue resuelta. Actualiza la pantalla.");
++  if (request.kind === "cancel") return {...schedule(false),[path]:{...item,status:"cancelled",cancelledAt:now,cancelledReason:request.reason.trim() || "No aplica",...metadata}};
++  const candidate = request.kind === "link" ? resolutionCandidates(data,expenses,item).find(c=>c.source===request.spendingSource && c.id===request.spendingId) : undefined;
++  if (request.kind === "link" && !candidate) throw new Error("El gasto ya no está disponible para vincularse o ya cubre otra obligación.");
++  const date = request.kind === "external" ? request.date : candidate!.date;
++  const amount = request.kind === "external" ? request.amountMinor : candidate!.amountMinor;
++  validatePastDate(date);
++  if (!Number.isSafeInteger(amount) || amount <= 0) throw new Error("Indica un monto real mayor que cero.");
++  const id = createId();
++  const payment: Payment = {id,sourceType:request.sourceType,sourceId:item.id,amountMinor:amount,currency:item.currency,paidDate:date,
++    method:candidate?.method || "cash",historical:true,historicalSource:"unknown",reportingExactDate:date,
++    obligationResolution:request.kind === "link" ? "linked" : "external",linkedSpendingSource:candidate?.source,linkedSpendingId:candidate?.id,
++    notes:request.kind === "external" ? request.notes.trim() || "Pago realizado por terceros" : `Pago existente: ${candidate!.name}`,
++    ...reviewMeta(actor)};
++  return {...schedule(false),[path]:{...item,status:"paid",actualAmountMinor:amount,paymentId:id,...(request.sourceType === "nonMonthly" ? {completedAt:now} : {}),...metadata},[`payments/${id}`]:payment};
++}
+--- /dev/null
++++ b/src/lib/obligationResolutionMetadata.ts
+@@ -0,0 +1,62 @@
++import type { FinancialData, Payment } from "../models/finance";
++
++export type ObligationSource = "monthly" | "nonMonthly";
++export type LinkedSpendingSource = "expense" | "cardTransaction";
++export const isResolutionPayment = (payment?: Payment): boolean =>
++  payment?.obligationResolution === "linked" || payment?.obligationResolution === "external";
++export const linkedSpendingPayment = (data: FinancialData, source: LinkedSpendingSource, id: string): Payment | undefined =>
++  Object.values(data.payments).find(p => !p.reversedAt && p.obligationResolution === "linked" && p.linkedSpendingSource === source && p.linkedSpendingId === id);
++export const resolvedPaymentForOccurrence = (data: FinancialData, occurrence: {paymentId?: string}): Payment | undefined => {
++  const p = occurrence.paymentId ? data.payments[occurrence.paymentId] : undefined;
++  return p && !p.reversedAt && isResolutionPayment(p) ? p : undefined;
++};
++export const resolutionLabel = (p: Payment): string => p.obligationResolution === "linked" ? "Pago existente vinculado" : "Pagado externamente";
++export const assertSpendingNotLinked = (data: FinancialData, source: LinkedSpendingSource, id: string): void => {
++  if (linkedSpendingPayment(data, source, id)) throw new Error("Este gasto cubre una obligación. Desvincula primero el pago desde Presupuesto o Gastos no mensuales; el movimiento original se conservará.");
++};
++
++/** This exemption never permits writing or reversing a monetary ledger record. */
++export function isNonMonetaryResolutionPayment(p?: Payment): p is Payment {
++  return Boolean(p && isResolutionPayment(p) && p.historical === true && p.historicalSource === "unknown"
++    && !p.cardTransactionId && !p.moneyTransactionId && !p.feeMoneyTransactionId && !p.loanTransactionId
++    && !p.loanId && !p.moneyAccountId && !p.cardId && !p.transferFeeMinor && !p.settlementAmountDopMinor
++    && !p.savingsTransactionIds?.length && !p.reportingMethod && !p.reportingMoneyAccountId && !p.reportingCardId);
++}
++
++const withoutReversalMetadata = (p: Payment) => {
++  const { reversedAt: _reversedAt, updatedAt: _updatedAt, updatedBy: _updatedBy, version: _version, ...rest } = p;
++  return Object.fromEntries(Object.entries(rest).sort(([a],[b]) => a.localeCompare(b)));
++};
++export function isResolutionPaymentChange(data: FinancialData, id: string, value: unknown, updates: Record<string, unknown>): boolean {
++  const next = value as Payment | undefined;
++  if (!isNonMonetaryResolutionPayment(next) || next.id !== id) return false;
++  const old = data.payments[id];
++  const path = `${next.sourceType === "monthly" ? "monthlyOccurrences" : "nonMonthlyOccurrences"}/${next.sourceId}`;
++  const occurrence = updates[path] as {status?: string; paymentId?: string | null; actualAmountMinor?: number} | undefined;
++  if (!occurrence) return false;
++  if (!old) return !next.reversedAt && occurrence.status === "paid" && occurrence.paymentId === id && occurrence.actualAmountMinor === next.amountMinor;
++  return isNonMonetaryResolutionPayment(old) && !old.reversedAt && Boolean(next.reversedAt)
++    && occurrence.status === "upcoming" && !occurrence.paymentId
++    && JSON.stringify(withoutReversalMetadata(old)) === JSON.stringify(withoutReversalMetadata(next));
++}
++
++/** Only explicit obligation completion/cancellation/reopening patches can preserve existing balance closings. */
++export function isResolutionOnlyPatch(data: FinancialData, updates: Record<string, unknown>): boolean {
++  let hasOccurrence = false;
++  for (const [path, value] of Object.entries(updates)) {
++    const [group, id] = path.split("/");
++    if (group === "payments") {
++      if (!isResolutionPaymentChange(data, id, value, updates)) return false;
++    } else if (group === "monthlyOccurrences" || group === "nonMonthlyOccurrences") {
++      const old = data[group][id];
++      const next = value as typeof old | null;
++      if (!old || !next || next.id !== id) return false;
++      if (old.status === "upcoming" && next.status === "cancelled" && next.cancelledAt) hasOccurrence = true;
++      else if (old.status === "cancelled" && old.cancelledAt && next.status === "upcoming") hasOccurrence = true;
++      else if (old.status === "upcoming" && next.status === "paid" && next.paymentId && isResolutionPaymentChange(data, next.paymentId, updates[`payments/${next.paymentId}`], updates)) hasOccurrence = true;
++      else if (old.status === "paid" && next.status === "upcoming" && old.paymentId && isResolutionPaymentChange(data, old.paymentId, updates[`payments/${old.paymentId}`], updates)) hasOccurrence = true;
++      else return false;
++    } else if (group !== "nonMonthlyExpenses") return false;
++  }
++  return hasOccurrence;
++}
+--- a/src/lib/openCycles.ts
++++ b/src/lib/openCycles.ts
+@@ -1,3 +1,4 @@
++import { isResolutionPaymentChange } from "./obligationResolutionMetadata";
+ import type { FinancialData } from "../models/finance";
+ import { getQuincenaRange } from "./date";
+ 
+@@ -21,6 +22,7 @@
+     if (!old && group === "moneyTransactions" && next?.closingReconciliationId && updates[`cycleClosings/${next.closingReconciliationId}`]) continue;
+     if (!old && group === "cardTransactions" && next?.closingReconciliationId && updates[`cycleClosings/${next.closingReconciliationId}`]) continue;
+     if (JSON.stringify(old) === JSON.stringify(next)) continue;
++    if (group === "payments" && isResolutionPaymentChange(data,id,value,updates)) continue;
+     for (const row of [old, next]) {
+       if (!row) continue;
+       if (group === "incomeOccurrences" && row.status !== "received") continue;
+--- a/src/lib/reviewedUpdates.ts
++++ b/src/lib/reviewedUpdates.ts
+@@ -1,7 +1,8 @@
++import { isResolutionOnlyPatch } from "./obligationResolutionMetadata";
+ import { assertOpenHistoryUpdates } from "./openCycles";
+ import type { FinancialData, RecordMetadata } from "../models/finance";
+ import { applyFinancialUpdates } from "./financialState";
+-import { balancesAt, createBalanceIssues, reviewMeta, touchedClosedCycles, validatePastDate } from "./financialReview";
++import { balancesAt, closingFingerprint, closingNeedsReview, createBalanceIssues, reviewMeta, touchedClosedCycles, validatePastDate } from "./financialReview";
+ import { toLocalDateKey } from "./date";
+ import { isFinanciallyConsistent } from "./financialIntegrity";
+ import { formatCurrency } from "./money";
+@@ -12,6 +13,7 @@
+ export function prepareReviewedUpdates(data: FinancialData, requested: Record<string, unknown>, actor: string, prompts: ReviewPrompts): Record<string, unknown> {
+   assertOpenHistoryUpdates(data, requested);
+   const updates = { ...requested };
++  const resolutionOnly = isResolutionOnlyPatch(data, requested);
+   const before: Record<string, unknown> = {};
+   let isEdit = false;
+   for (const [path, value] of Object.entries(updates)) {
+@@ -80,7 +82,17 @@
+     const afterClosing = value as { reconciledAt?: string };
+     return !beforeClosing?.reconciledAt && afterClosing.reconciledAt ? [id] : [];
+   }));
+-  const affected = touchedClosedCycles(data, candidate).filter((closing) => !reconciledNow.has(closing.id));
++  const preservedClosings = new Set<string>();
++  if (resolutionOnly) {
++    for (const closing of touchedClosedCycles(data,candidate)) {
++      // Never hide an already stale closing or rewrite a reported balance.
++      if (closingNeedsReview(data,closing) || JSON.stringify(balancesAt(data,closing.cutoff)) !== JSON.stringify(balancesAt(candidate,closing.cutoff))) continue;
++      updates[`cycleClosings/${closing.id}`] = {...closing, fingerprint: closingFingerprint(candidate,closing.cutoff), fingerprintVersion:2, ...reviewMeta(actor,closing)};
++      preservedClosings.add(closing.id);
++    }
++    candidate = applyFinancialUpdates(data,updates);
++  }
++  const affected = touchedClosedCycles(data, candidate).filter((closing) => !reconciledNow.has(closing.id) && !preservedClosings.has(closing.id));
+   if (affected.length && !prompts.confirm("Este cambio afecta una o más quincenas cerradas y sus balances posteriores. Quedarán marcadas para revisión. ¿Continuar?")) throw new Error("Operación cancelada.");
+   if (isEdit) {
+     const afterBalances = balancesAt(candidate,toLocalDateKey());
+@@ -98,12 +110,12 @@
+       before[path] = (data[group as keyof FinancialData] as Record<string,unknown> | undefined)?.[key] || null;
+     }
+   }
+-  const audited = Object.keys(updates).some(isAuditedFinancialPath);
++  const audited = resolutionOnly || Object.keys(updates).some(isAuditedFinancialPath);
+   if (audited) updates[`changeAudits/${id}`] = {
+     id,
+     before: auditEntriesFromUpdates(before),
+     after: auditEntriesFromUpdates({ ...updates }),
+-    description: isEdit ? "Corrección o reversión de movimiento" : "Registro de movimiento",
++    description: resolutionOnly ? "Resolución de obligación sin movimiento monetario; cierres válidos conservados" : isEdit ? "Corrección o reversión de movimiento" : "Registro de movimiento",
+     ...reviewMeta(actor),
+   };
+   // Serializes operations against the version the user reviewed on this device.
+--- a/src/lib/spendingHistory.ts
++++ b/src/lib/spendingHistory.ts
+@@ -1,3 +1,4 @@
++import { isResolutionPayment, linkedSpendingPayment } from "./obligationResolutionMetadata";
+ import type { Expense, ExpensePaymentMethod } from "../models/expense";
+ import type { Currency, FinancialData, PaymentMethod } from "../models/finance";
+ import { getBudgetCycleRange, getMonthKey, getQuincena, getQuincenaRange, type Quincena } from "./date";
+@@ -180,7 +181,7 @@
+     });
+ 
+   Object.values(data.payments)
+-    .filter((payment) => !payment.reversedAt)
++    .filter((payment) => !payment.reversedAt && !isResolutionPayment(payment))
+     .forEach((payment) => {
+       const occurrence = payment.sourceType === "monthly"
+         ? data.monthlyOccurrences[payment.sourceId]
+@@ -280,6 +281,11 @@
+ 
+   return entries
+     .filter((entry) => entry.amountMinor > 0)
++    .map((entry) => {
++      if (entry.id.startsWith("expenseFee:") || (entry.source !== "expense" && entry.source !== "cardTransaction")) return entry;
++      const linked = linkedSpendingPayment(data,entry.source,entry.sourceId);
++      return linked ? {...entry,spendingType:linked.sourceType} : entry;
++    })
+     .sort((a, b) => b.date.localeCompare(a.date) || b.id.localeCompare(a.id));
+ };
+ 
+--- a/src/models/finance.ts
++++ b/src/models/finance.ts
+@@ -90,6 +90,10 @@
+   /** A historical payment documents a settled bill without changing current cash, savings or card debt. */
+   historical?: boolean;
+   historicalSource?: HistoricalPaymentSource;
++  /** Non-monetary completion; the original spending record remains authoritative. */
++  obligationResolution?: "linked" | "external";
++  linkedSpendingSource?: "expense" | "cardTransaction";
++  linkedSpendingId?: string;
+   /** Reporting-only method confirmed for a historical payment. It never creates ledger movements. */
+   reportingMethod?: PaymentMethod;
+   /** Reporting-only account/card references used to explain a historical payment. */
+@@ -184,6 +188,8 @@
+   notes?: string;
+   sourcePurchaseGoalId?: string;
+   completedAt?: string;
++  cancelledAt?: string;
++  cancelledReason?: string;
+   loanId?: string;
+   /** Original date retained when only this occurrence is postponed. */
+   originalDueDate?: string;
+--- a/src/services/excelBudgetExport.ts
++++ b/src/services/excelBudgetExport.ts
+@@ -3,6 +3,7 @@
+ import type { FinancialData, IncomeOccurrence, MonthlyExpenseOccurrence } from "../models/finance";
+ import { getMonthKey, getQuincena } from "../lib/date";
+ import { getExpenseTotalCents } from "../lib/excel";
++import { resolvedPaymentForOccurrence } from "../lib/obligationResolutionMetadata";
+ import { getFundBalance } from "../lib/financialCalculations";
+ 
+ const MONTH_NAMES = ["Enero", "Febrero", "Marzo", "Abril", "Mayo", "Junio", "Julio", "Agosto", "Septiembre", "Octubre", "Noviembre", "Diciembre"];
+@@ -47,6 +48,7 @@
+   const pendingExpenseIds = expenses.filter((expense) => !expense.deletedAt && expense.status === "pending" && getMonthKey(expense.occurredDate).startsWith(`${year}-`)).map((expense) => expense.id);
+   if (pendingExpenseIds.length) warnings.push(`${pendingExpenseIds.length} gasto(s) diario(s) pendiente(s) se incluirán. El archivo no los marcará como registrados sin tu confirmación.`);
+   if (Object.values(data.nonMonthlyOccurrences).some((item) => getMonthKey(item.dueDate).startsWith(`${year}-`))) warnings.push("Los gastos no mensuales permanecen autoritativos en la aplicación porque la plantilla original no tiene un bloque dedicado.");
++  if (monthly.some(item => resolvedPaymentForOccurrence(data,item))) warnings.push("Los pagos vinculados y externos aparecen como cumplimiento del presupuesto. El resumen anual cuenta el gasto original una sola vez y excluye los pagos de terceros.");
+   return { errors: [...new Set(errors)], warnings: [...new Set(warnings)], pendingExpenseIds };
+ };
+ 
+@@ -158,6 +160,8 @@
+         const paid = rows.reduce((total, item) => total + (item.status === "paid" ? item.actualAmountMinor ?? item.expectedAmountMinor : 0), 0) / 100;
+         sheet.getCell(targetRow, remainingColumn).value = expected - paid;
+         sheet.getCell(targetRow, paidColumn).value = paid || null;
++        const resolved = rows.map(item => resolvedPaymentForOccurrence(data,item)).filter(p => p !== undefined);
++        if (resolved.length) sheet.getCell(targetRow, paidColumn).note = resolved.map(p => `${p.obligationResolution === "external" ? "Pago externo (no es gasto propio)" : "Pago existente (no duplicar)"}: ${p.paidDate} · ${p.amountMinor / 100}`).join("\n");
+         budgetTotals[quincena].planned += Math.max(expected, paid);
+         budgetTotals[quincena].paid += paid;
+         budgetTotals[quincena].pending += Math.max(0, expected - paid);
+@@ -201,9 +205,12 @@
+     sheet.getCell(rowStart + 18, 14).value = (sheet.getCell(rowStart + 17, 14).value as number || 0) + (sheet.getCell(rowStart + 17, 16).value as number || 0);
+     sheet.getCell(rowStart + 18, 18).value = 0;
+     annualIncome += monthIncomeTotal;
+-    annualSpending += monthOccurrences.filter((item) => item.status === "paid").reduce((total, item) => total + (item.actualAmountMinor ?? item.expectedAmountMinor), 0) / 100;
++    annualSpending += monthOccurrences.filter((item) => item.status === "paid" && !resolvedPaymentForOccurrence(data,item)).reduce((total, item) => total + (item.actualAmountMinor ?? item.expectedAmountMinor), 0) / 100;
+   }
+ 
++  // Daily expenses are already present on their actual dates in the detail blocks.
++  // Standalone card charges have no detail block in the legacy template; count linked monthly charges once on their actual payment year.
++  annualSpending += Object.values(data.payments).filter(p => !p.reversedAt && p.sourceType === "monthly" && p.obligationResolution === "linked" && p.linkedSpendingSource === "cardTransaction" && p.currency === "DOP" && getMonthKey(p.paidDate).startsWith(`${year}-`)).reduce((sum,p) => sum + p.amountMinor,0) / 100;
+   const savingsDop = Object.values(data.savingsFunds).filter((fund) => fund.currency === "DOP" && !fund.archivedAt).reduce((total, fund) => total + getFundBalance(data, fund.id), 0) / 100;
+   sheet.getCell("N2").value = annualIncome;
+   sheet.getCell("N3").value = annualSpending;

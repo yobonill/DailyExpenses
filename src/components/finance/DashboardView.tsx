@@ -1,3 +1,5 @@
+import { ObligationResolutionActions } from "./ObligationResolutionActions";
+import type { ResolutionRequest } from "../../lib/obligationResolution";
 import { useMemo, useState, type FormEvent } from "react";
 import type { Expense } from "../../models/expense";
 import type { CreditCard, Currency, FinancialData, MoneyAccountId, MonthlyExpenseOccurrence, NonMonthlyOccurrence } from "../../models/finance";
@@ -29,6 +31,7 @@ type Payable = { type: "monthly"; item: MonthlyExpenseOccurrence } | { type: "no
 interface DashboardViewProps {
   data: FinancialData;
   expenses: Expense[];
+  onResolve: (request: ResolutionRequest) => Promise<void>;
   onPay: (value: PayModalValue & { sourceType: "monthly" | "nonMonthly"; sourceId: string; currency: "DOP" | "USD" }) => Promise<void>;
   onPostpone: (sourceType: "monthly" | "nonMonthly", sourceId: string, newDueDate: string) => Promise<void>;
   onSaveCardPaymentPlan: (financialMonth: string, quincena: 1 | 2, plannedDopMinor: number, plannedUsdMinor: number) => Promise<void>;
@@ -136,7 +139,7 @@ function DashboardAccountsModal({ data, onSave, onClose }: {
   </form></Modal>;
 }
 
-export function DashboardView({ data, expenses, onPay, onPostpone, onSaveCardPaymentPlan, onUpdateDashboardAccounts, onNavigate, onOpenBalanceHistory }: DashboardViewProps) {
+export function DashboardView({ data, expenses, onResolve, onPay, onPostpone, onSaveCardPaymentPlan, onUpdateDashboardAccounts, onNavigate, onOpenBalanceHistory }: DashboardViewProps) {
   const current = getCurrentFinancialPeriod();
   const [monthKey, setMonthKey] = useState(current.financialMonth);
   const [quincena, setQuincena] = useState<"all" | 1 | 2>(current.quincena);
@@ -241,7 +244,7 @@ export function DashboardView({ data, expenses, onPay, onPostpone, onSaveCardPay
           <div><div className="row-title-line"><h3>{item.name}</h3><StatusChip status={status} label={payableItem.type === "nonMonthly" && status === "dueSoon" ? "Planificar" : statusLabel(status)} />{item.postponedAt && <StatusChip status="partial" label="Postergada" />}</div><p>Vence {formatShortDate(item.dueDate)}{funding ? ` · Reservado ${formatCurrency(funding.reservedMinor, item.currency)} · Falta ${formatCurrency(funding.missingMinor, item.currency)}` : ""}</p>{item.originalDueDate && <small className="postponed-note">Fecha original: {formatShortDate(item.originalDueDate)}</small>}</div>
           <strong>{formatCurrency(item.expectedAmountMinor, item.currency)}</strong>
         </div>
-        <div className="row-actions"><button type="button" className="button button-primary" onClick={() => { setInitialPayMethod("bankTransfer"); setPayable(payableItem); }}>Pagar</button>{item.canPayWithCard && <button type="button" className="button button-secondary" onClick={() => { setInitialPayMethod("creditCard"); setPayable(payableItem); }}>Pagar con tarjeta</button>}<button type="button" className="button button-secondary" onClick={() => setPostponing(payableItem)}>Postergar</button><button type="button" className="button button-quiet" onClick={() => onNavigate(payableItem.type === "monthly" ? "budget" : "future")}>Detalles</button></div>
+        <div className="row-actions"><button type="button" className="button button-primary" onClick={() => { setInitialPayMethod("bankTransfer"); setPayable(payableItem); }}>Pagar</button>{item.canPayWithCard && <button type="button" className="button button-secondary" onClick={() => { setInitialPayMethod("creditCard"); setPayable(payableItem); }}>Pagar con tarjeta</button>}<button type="button" className="button button-secondary" onClick={() => setPostponing(payableItem)}>Postergar</button><ObligationResolutionActions data={data} expenses={expenses} item={item} sourceType={payableItem.type} onResolve={onResolve}/><button type="button" className="button button-quiet" onClick={() => onNavigate(payableItem.type === "monthly" ? "budget" : "future")}>Detalles</button></div>
       </article>;
     })}
   </div>;

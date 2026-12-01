@@ -1,3 +1,7 @@
+import { ObligationResolutionActions } from "./ObligationResolutionActions";
+import type { ResolutionRequest } from "../../lib/obligationResolution";
+import type { Expense } from "../../models/expense";
+import { isResolutionPayment, resolutionLabel } from "../../lib/obligationResolutionMetadata";
 import { useMemo, useState, type FormEvent } from "react";
 import { EXPENSE_CATEGORIES, isPredefinedExpenseCategory } from "../../config/financeCategories";
 import { filterBudgetOccurrences, type BudgetStatusFilter } from "../../lib/budgetFilters";
@@ -19,6 +23,8 @@ const defaultPlannedQuincena = (template?: MonthlyExpenseTemplate): 1 | 2 => {
 
 interface BudgetViewProps {
   data: FinancialData;
+  expenses: Expense[];
+  onResolve: (request: ResolutionRequest) => Promise<void>;
   onSaveTemplate: (input: MonthlyTemplateInput, id?: string) => Promise<void>;
   onArchiveTemplate: (id: string) => Promise<void>;
   onCreateOneTime: (input: OneTimeMonthlyInput) => Promise<void>;
@@ -27,7 +33,6 @@ interface BudgetViewProps {
   onPay: (value: PayModalValue & { sourceType: "monthly"; sourceId: string; currency: Currency }) => Promise<void>;
   onPostpone: (sourceType: "monthly", sourceId: string, newDueDate: string) => Promise<void>;
   onReopen: (id: string) => Promise<void>;
-  onCancel: (id: string, reason?: string) => Promise<void>;
 }
 
 function MonthlyFormModal({ data, template, occurrence, onSaveTemplate, onCreateOneTime, onUpdateOneTime, onClose }: {
@@ -97,7 +102,7 @@ function MonthlyFormModal({ data, template, occurrence, onSaveTemplate, onCreate
 
 type EditingBudgetItem = { kind: "new" } | { kind: "template"; template: MonthlyExpenseTemplate } | { kind: "oneTime"; occurrence: MonthlyExpenseOccurrence };
 
-export function BudgetView({ data, onSaveTemplate, onArchiveTemplate, onCreateOneTime, onUpdateOneTime, onReconcileStartingPoint, onPay, onPostpone, onReopen, onCancel }: BudgetViewProps) {
+export function BudgetView({ data, expenses, onResolve, onSaveTemplate, onArchiveTemplate, onCreateOneTime, onUpdateOneTime, onReconcileStartingPoint, onPay, onPostpone, onReopen }: BudgetViewProps) {
   const [monthKey, setMonthKey] = useState(getMonthKey(toLocalDateKey()));
   const [quincena, setQuincena] = useState<"all" | 1 | 2>("all");
   const [editingItem, setEditingItem] = useState<EditingBudgetItem | null>(null);
@@ -151,7 +156,7 @@ export function BudgetView({ data, onSaveTemplate, onArchiveTemplate, onCreateOn
       {!periodOccurrences.length ? <EmptyPanel title="Sin obligaciones" text="Agrega una plantilla mensual o un pago único para este período." /> : !occurrences.length ? <EmptyPanel title="Sin coincidencias" text="No hay obligaciones que coincidan con la búsqueda y los filtros seleccionados." /> : <div className="finance-list">{occurrences.map((item) => {
         const derived = deriveDatedStatus(item, toLocalDateKey(), data.settings.dueSoonDaysMonthly);
         const payment = item.paymentId ? data.payments[item.paymentId] : undefined;
-        return <article className="finance-row-card" key={item.id}><div className="finance-row-main"><div><div className="row-title-line"><h3>{item.name}</h3><StatusChip status={derived} label={statusLabel(derived)} />{item.postponedAt && <StatusChip status="partial" label="Postergada" />}</div><p>{formatShortDate(item.dueDate)} · Q{item.quincena}{item.category ? ` · ${item.category}` : ""}{item.loanId && data.loans[item.loanId] ? ` · Préstamo: ${data.loans[item.loanId].name}` : ""}</p>{item.originalDueDate && <small className="postponed-note">Fecha original: {formatShortDate(item.originalDueDate)}</small>}{item.status === "paid" && <small>Real: {formatCurrency(item.actualAmountMinor ?? item.expectedAmountMinor, item.currency)} · Variación {formatCurrency(monthlyVariance(item), item.currency)}</small>}{payment?.historical && payment.historicalSource && <small className="historical-payment-note">Reconciliado · {historicalSourceLabel(payment.historicalSource)}</small>}</div><strong>{formatCurrency(item.expectedAmountMinor, item.currency)}</strong></div><div className="row-actions">{item.status === "upcoming" && <><button type="button" className="button button-primary" onClick={() => { setInitialPayMethod("bankTransfer"); setPaying(item); }}>Pagar</button>{item.canPayWithCard && <button type="button" className="button button-secondary" onClick={() => { setInitialPayMethod("creditCard"); setPaying(item); }}>Pagar con tarjeta</button>}<button type="button" className="button button-secondary" onClick={() => setPostponing(item)}>Postergar</button><button type="button" className="button button-secondary" onClick={() => item.templateId ? setEditingItem({ kind: "template", template: data.monthlyTemplates[item.templateId] }) : setEditingItem({ kind: "oneTime", occurrence: item })} disabled={Boolean(item.templateId && !data.monthlyTemplates[item.templateId])}>Editar</button><button type="button" className="button button-quiet danger-text" onClick={() => { const recurrenceText = item.templateId ? " La plantilla seguirá activa para los demás meses." : ""; if (window.confirm(`“${item.name}” dejará de contarse como gasto en este período.${recurrenceText}\n\n¿Marcar como No aplica?`)) void onCancel(item.id); }}>No aplica</button></>}{item.status === "paid" && <button type="button" className="button button-secondary" onClick={() => { if (window.confirm("¿Reabrir este pago? También se revertirán sus movimientos vinculados.")) void onReopen(item.id); }}>Corregir / reabrir</button>}</div></article>;
+        return <article className="finance-row-card" key={item.id}><div className="finance-row-main"><div><div className="row-title-line"><h3>{item.name}</h3><StatusChip status={derived} label={statusLabel(derived)} />{item.postponedAt && <StatusChip status="partial" label="Postergada" />}</div><p>{formatShortDate(item.dueDate)} · Q{item.quincena}{item.category ? ` · ${item.category}` : ""}{item.loanId && data.loans[item.loanId] ? ` · Préstamo: ${data.loans[item.loanId].name}` : ""}</p>{item.originalDueDate && <small className="postponed-note">Fecha original: {formatShortDate(item.originalDueDate)}</small>}{item.status === "paid" && <small>Real: {formatCurrency(item.actualAmountMinor ?? item.expectedAmountMinor, item.currency)} · Variación {formatCurrency(monthlyVariance(item), item.currency)}</small>}{payment && isResolutionPayment(payment) ? <small className="historical-payment-note">{resolutionLabel(payment)} · {formatShortDate(payment.paidDate)}{payment.notes ? ` · ${payment.notes}` : ""}</small> : payment?.historical && payment.historicalSource && <small className="historical-payment-note">Reconciliado · {historicalSourceLabel(payment.historicalSource)}</small>}{item.status === "cancelled" && item.cancelledReason && <small>{item.cancelledReason}</small>}</div><strong>{formatCurrency(item.expectedAmountMinor, item.currency)}</strong></div><div className="row-actions">{item.status === "upcoming" && <><button type="button" className="button button-primary" onClick={() => { setInitialPayMethod("bankTransfer"); setPaying(item); }}>Pagar</button>{item.canPayWithCard && <button type="button" className="button button-secondary" onClick={() => { setInitialPayMethod("creditCard"); setPaying(item); }}>Pagar con tarjeta</button>}<button type="button" className="button button-secondary" onClick={() => setPostponing(item)}>Postergar</button><button type="button" className="button button-secondary" onClick={() => item.templateId ? setEditingItem({ kind: "template", template: data.monthlyTemplates[item.templateId] }) : setEditingItem({ kind: "oneTime", occurrence: item })} disabled={Boolean(item.templateId && !data.monthlyTemplates[item.templateId])}>Editar</button></>}<ObligationResolutionActions data={data} expenses={expenses} item={item} sourceType="monthly" onResolve={onResolve}/>{item.status === "paid" && !isResolutionPayment(payment) && <button type="button" className="button button-secondary" onClick={() => { if (window.confirm("¿Reabrir este pago? También se revertirán sus movimientos vinculados.")) void onReopen(item.id); }}>Corregir / reabrir</button>}</div></article>;
       })}</div>}
 
       <section className="management-section"><div className="section-title-row"><div><span className="eyebrow">Configuración</span><h2>Gastos recurrentes</h2></div></div>

@@ -1,3 +1,4 @@
+import { isResolutionPaymentChange } from "./obligationResolutionMetadata";
 import type { FinancialData } from "../models/finance";
 import { getQuincenaRange } from "./date";
 
@@ -21,6 +22,7 @@ export function assertOpenHistoryUpdates(data: FinancialData, updates: Record<st
     if (!old && group === "moneyTransactions" && next?.closingReconciliationId && updates[`cycleClosings/${next.closingReconciliationId}`]) continue;
     if (!old && group === "cardTransactions" && next?.closingReconciliationId && updates[`cycleClosings/${next.closingReconciliationId}`]) continue;
     if (JSON.stringify(old) === JSON.stringify(next)) continue;
+    if (group === "payments" && isResolutionPaymentChange(data,id,value,updates)) continue;
     for (const row of [old, next]) {
       if (!row) continue;
       if (group === "incomeOccurrences" && row.status !== "received") continue;

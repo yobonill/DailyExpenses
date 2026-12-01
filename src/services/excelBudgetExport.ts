@@ -3,6 +3,7 @@ import type { Expense } from "../models/expense";
 import type { FinancialData, IncomeOccurrence, MonthlyExpenseOccurrence } from "../models/finance";
 import { getMonthKey, getQuincena } from "../lib/date";
 import { getExpenseTotalCents } from "../lib/excel";
+import { resolvedPaymentForOccurrence } from "../lib/obligationResolutionMetadata";
 import { getFundBalance } from "../lib/financialCalculations";
 
 const MONTH_NAMES = ["Enero", "Febrero", "Marzo", "Abril", "Mayo", "Junio", "Julio", "Agosto", "Septiembre", "Octubre", "Noviembre", "Diciembre"];
@@ -47,6 +48,7 @@ export const validateExcelExport = (data: FinancialData, expenses: Expense[], ye
   const pendingExpenseIds = expenses.filter((expense) => !expense.deletedAt && expense.status === "pending" && getMonthKey(expense.occurredDate).startsWith(`${year}-`)).map((expense) => expense.id);
   if (pendingExpenseIds.length) warnings.push(`${pendingExpenseIds.length} gasto(s) diario(s) pendiente(s) se incluirán. El archivo no los marcará como registrados sin tu confirmación.`);
   if (Object.values(data.nonMonthlyOccurrences).some((item) => getMonthKey(item.dueDate).startsWith(`${year}-`))) warnings.push("Los gastos no mensuales permanecen autoritativos en la aplicación porque la plantilla original no tiene un bloque dedicado.");
+  if (monthly.some(item => resolvedPaymentForOccurrence(data,item))) warnings.push("Los pagos vinculados y externos aparecen como cumplimiento del presupuesto. El resumen anual cuenta el gasto original una sola vez y excluye los pagos de terceros.");
   return { errors: [...new Set(errors)], warnings: [...new Set(warnings)], pendingExpenseIds };
 };
 
@@ -158,6 +160,8 @@ const populateBudgetWorkbook = async (
         const paid = rows.reduce((total, item) => total + (item.status === "paid" ? item.actualAmountMinor ?? item.expectedAmountMinor : 0), 0) / 100;
         sheet.getCell(targetRow, remainingColumn).value = expected - paid;
         sheet.getCell(targetRow, paidColumn).value = paid || null;
+        const resolved = rows.map(item => resolvedPaymentForOccurrence(data,item)).filter(p => p !== undefined);
+        if (resolved.length) sheet.getCell(targetRow, paidColumn).note = resolved.map(p => `${p.obligationResolution === "external" ? "Pago externo (no es gasto propio)" : "Pago existente (no duplicar)"}: ${p.paidDate} · ${p.amountMinor / 100}`).join("\n");
         budgetTotals[quincena].planned += Math.max(expected, paid);
         budgetTotals[quincena].paid += paid;
         budgetTotals[quincena].pending += Math.max(0, expected - paid);
@@ -201,9 +205,12 @@ const populateBudgetWorkbook = async (
     sheet.getCell(rowStart + 18, 14).value = (sheet.getCell(rowStart + 17, 14).value as number || 0) + (sheet.getCell(rowStart + 17, 16).value as number || 0);
     sheet.getCell(rowStart + 18, 18).value = 0;
     annualIncome += monthIncomeTotal;
-    annualSpending += monthOccurrences.filter((item) => item.status === "paid").reduce((total, item) => total + (item.actualAmountMinor ?? item.expectedAmountMinor), 0) / 100;
+    annualSpending += monthOccurrences.filter((item) => item.status === "paid" && !resolvedPaymentForOccurrence(data,item)).reduce((total, item) => total + (item.actualAmountMinor ?? item.expectedAmountMinor), 0) / 100;
   }
 
+  // Daily expenses are already present on their actual dates in the detail blocks.
+  // Standalone card charges have no detail block in the legacy template; count linked monthly charges once on their actual payment year.
+  annualSpending += Object.values(data.payments).filter(p => !p.reversedAt && p.sourceType === "monthly" && p.obligationResolution === "linked" && p.linkedSpendingSource === "cardTransaction" && p.currency === "DOP" && getMonthKey(p.paidDate).startsWith(`${year}-`)).reduce((sum,p) => sum + p.amountMinor,0) / 100;
   const savingsDop = Object.values(data.savingsFunds).filter((fund) => fund.currency === "DOP" && !fund.archivedAt).reduce((total, fund) => total + getFundBalance(data, fund.id), 0) / 100;
   sheet.getCell("N2").value = annualIncome;
   sheet.getCell("N3").value = annualSpending;

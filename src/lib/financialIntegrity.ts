@@ -1,3 +1,4 @@
+import { isNonMonetaryResolutionPayment, isResolutionPayment } from "./obligationResolutionMetadata";
 import { assertOpenHistoryUpdates } from "./openCycles";
 import type { FinancialData, RecordMetadata } from "../models/finance";
 import { getCardCurrentDebt, getFundAllocated, getFundBalance, getPurchaseGoalReserved } from "./financialCalculations";
@@ -52,8 +53,31 @@ export const isFinanciallyConsistent = (candidate: FinancialData): boolean => {
     if (bank.id !== bankId || !bank.name.trim() || typeof bank.active !== "boolean") return false;
   }
   const activePaymentKeys = new Set<string>();
+  const linkedSpendingKeys = new Set<string>();
   for (const payment of Object.values(candidate.payments)) {
     if (payment.reversedAt) continue;
+    if (isResolutionPayment(payment)) {
+      if (!isNonMonetaryResolutionPayment(payment) || payment.reportingExactDate !== payment.paidDate || !Number.isSafeInteger(payment.amountMinor) || payment.amountMinor <= 0) return false;
+      const occurrence = (payment.sourceType === "monthly" ? candidate.monthlyOccurrences : candidate.nonMonthlyOccurrences)[payment.sourceId];
+      if (!occurrence || occurrence.status !== "paid" || occurrence.paymentId !== payment.id || occurrence.actualAmountMinor !== payment.amountMinor || occurrence.currency !== payment.currency) return false;
+      if (payment.obligationResolution === "linked") {
+        const source = payment.linkedSpendingSource, id = payment.linkedSpendingId;
+        if (!id || (source !== "expense" && source !== "cardTransaction")) return false;
+        const key = `${source}:${id}`;
+        if (linkedSpendingKeys.has(key)) return false;
+        linkedSpendingKeys.add(key);
+        if (source === "expense") {
+          // Legacy /expenses records are outside this root and were verified at selection time.
+          const expense = candidate.managedExpenses[id];
+          if (expense && (expense.deletedAt || expense.status !== "transferred" || (expense.currency || "DOP") !== payment.currency || expense.occurredDate !== payment.paidDate || expense.unitPriceCents * expense.quantity !== payment.amountMinor)) return false;
+          if (Object.values(candidate.purchaseGoals).some(g => g.linkedDailyExpenseId === id)) return false;
+        } else {
+          const card = candidate.cardTransactions[id];
+          if (!card || card.reversedAt || card.type !== "charge" || card.affectsCurrentBalance === false || card.linkedPaymentId || card.linkedDailyExpenseId || card.linkedPurchaseGoalId || card.currency !== payment.currency || card.transactionDate !== payment.paidDate || card.amountMinor !== payment.amountMinor) return false;
+          if (Object.values(candidate.purchaseGoals).some(g => g.linkedCardTransactionId === id)) return false;
+        }
+      } else if (payment.linkedSpendingSource || payment.linkedSpendingId) return false;
+    } else if (payment.obligationResolution || payment.linkedSpendingSource || payment.linkedSpendingId) return false;
     if (payment.historical) {
       if (!payment.historicalSource
         || !["unknown", "creditCardOpeningBalance", "cashOrBankBeforeTracking"].includes(payment.historicalSource)

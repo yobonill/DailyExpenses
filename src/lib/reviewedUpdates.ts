@@ -1,7 +1,8 @@
+import { isResolutionOnlyPatch } from "./obligationResolutionMetadata";
 import { assertOpenHistoryUpdates } from "./openCycles";
 import type { FinancialData, RecordMetadata } from "../models/finance";
 import { applyFinancialUpdates } from "./financialState";
-import { balancesAt, createBalanceIssues, reviewMeta, touchedClosedCycles, validatePastDate } from "./financialReview";
+import { balancesAt, closingFingerprint, closingNeedsReview, createBalanceIssues, reviewMeta, touchedClosedCycles, validatePastDate } from "./financialReview";
 import { toLocalDateKey } from "./date";
 import { isFinanciallyConsistent } from "./financialIntegrity";
 import { formatCurrency } from "./money";
@@ -12,6 +13,7 @@ export interface ReviewPrompts { warn(message: string): void; confirm(message: s
 export function prepareReviewedUpdates(data: FinancialData, requested: Record<string, unknown>, actor: string, prompts: ReviewPrompts): Record<string, unknown> {
   assertOpenHistoryUpdates(data, requested);
   const updates = { ...requested };
+  const resolutionOnly = isResolutionOnlyPatch(data, requested);
   const before: Record<string, unknown> = {};
   let isEdit = false;
   for (const [path, value] of Object.entries(updates)) {
@@ -80,7 +82,17 @@ export function prepareReviewedUpdates(data: FinancialData, requested: Record<st
     const afterClosing = value as { reconciledAt?: string };
     return !beforeClosing?.reconciledAt && afterClosing.reconciledAt ? [id] : [];
   }));
-  const affected = touchedClosedCycles(data, candidate).filter((closing) => !reconciledNow.has(closing.id));
+  const preservedClosings = new Set<string>();
+  if (resolutionOnly) {
+    for (const closing of touchedClosedCycles(data,candidate)) {
+      // Never hide an already stale closing or rewrite a reported balance.
+      if (closingNeedsReview(data,closing) || JSON.stringify(balancesAt(data,closing.cutoff)) !== JSON.stringify(balancesAt(candidate,closing.cutoff))) continue;
+      updates[`cycleClosings/${closing.id}`] = {...closing, fingerprint: closingFingerprint(candidate,closing.cutoff), fingerprintVersion:2, ...reviewMeta(actor,closing)};
+      preservedClosings.add(closing.id);
+    }
+    candidate = applyFinancialUpdates(data,updates);
+  }
+  const affected = touchedClosedCycles(data, candidate).filter((closing) => !reconciledNow.has(closing.id) && !preservedClosings.has(closing.id));
   if (affected.length && !prompts.confirm("Este cambio afecta una o más quincenas cerradas y sus balances posteriores. Quedarán marcadas para revisión. ¿Continuar?")) throw new Error("Operación cancelada.");
   if (isEdit) {
     const afterBalances = balancesAt(candidate,toLocalDateKey());
@@ -98,12 +110,12 @@ export function prepareReviewedUpdates(data: FinancialData, requested: Record<st
       before[path] = (data[group as keyof FinancialData] as Record<string,unknown> | undefined)?.[key] || null;
     }
   }
-  const audited = Object.keys(updates).some(isAuditedFinancialPath);
+  const audited = resolutionOnly || Object.keys(updates).some(isAuditedFinancialPath);
   if (audited) updates[`changeAudits/${id}`] = {
     id,
     before: auditEntriesFromUpdates(before),
     after: auditEntriesFromUpdates({ ...updates }),
-    description: isEdit ? "Corrección o reversión de movimiento" : "Registro de movimiento",
+    description: resolutionOnly ? "Resolución de obligación sin movimiento monetario; cierres válidos conservados" : isEdit ? "Corrección o reversión de movimiento" : "Registro de movimiento",
     ...reviewMeta(actor),
   };
   // Serializes operations against the version the user reviewed on this device.

@@ -1,3 +1,4 @@
+import { assertSpendingNotLinked, isResolutionPayment } from "./obligationResolutionMetadata";
 import type { Expense, ExpenseEditableFields } from "../models/expense";
 import type { Currency, FinancialData, PaymentMethod } from "../models/finance";
 import type { AppUserDefinition } from "../config/appUsers";
@@ -26,6 +27,7 @@ export const mergedExpenses = (data: FinancialData, legacy: Expense[]): Expense[
   return [...merged.values()].filter(e => !e.deletedAt);
 };
 export async function buildExpenseUpdates(data: FinancialData, user: AppUserDefinition, expense: Expense, remove = false): Promise<Record<string, unknown>> {
+  assertSpendingNotLinked(data,"expense",expense.id);
   validatePastDate(expense.occurredDate);
   if (!remove && (!expense.category?.trim() || !expense.name.trim() || !expense.paymentMethod || !Number.isSafeInteger(expense.unitPriceCents) || expense.unitPriceCents <= 0 || !Number.isSafeInteger(expense.quantity) || expense.quantity < 1)) throw new Error("Completa nombre, monto, cantidad, categoría y forma de pago.");
   const old = data.managedExpenses[expense.id];
@@ -59,6 +61,7 @@ export async function buildMovementEdit(data: FinancialData, user: AppUserDefini
   if (target.source === "payment") {
     const p = data.payments[target.sourceId];
     if (!p || p.reversedAt) throw new Error("El pago ya no está disponible.");
+    if (isResolutionPayment(p)) throw new Error("Gestiona esta resolución desde la obligación original; no es un movimiento de dinero.");
     const group = p.sourceType === "monthly" ? "monthlyOccurrences" : "nonMonthlyOccurrences";
     const occurrence = data[group][p.sourceId];
     if (!occurrence) throw new Error("No se encontró la obligación original.");

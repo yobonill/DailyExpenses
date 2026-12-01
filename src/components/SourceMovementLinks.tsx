@@ -4,7 +4,7 @@ import { formatCurrency } from "../lib/money";
 
 export function SourceMovementLinks({data,section,onOpen}: {data:FinancialData;section:string;onOpen:(t:MovementTarget)=>void}) {
   const entries: Array<{target:MovementTarget;name:string;date:string;amount:number;currency:"DOP"|"USD"}> = [];
-  if (["budget","future","loans","goals"].includes(section)) for (const p of Object.values(data.payments).filter(p=>!p.reversedAt)) {
+  if (["budget","future","loans","goals"].includes(section)) for (const p of Object.values(data.payments).filter(p=>!p.reversedAt && !p.obligationResolution)) {
     const o=(p.sourceType==="monthly"?data.monthlyOccurrences:data.nonMonthlyOccurrences)[p.sourceId];
     const match=section==="budget"?p.sourceType==="monthly":section==="future"?p.sourceType==="nonMonthly":section==="loans"?Boolean(p.loanId || o?.loanId):Boolean(o && "sourcePurchaseGoalId" in o && o.sourcePurchaseGoalId);
     if(match) entries.push({target:{source:"payment",sourceId:p.id},name:o?.name||"Pago",date:p.reportingExactDate||p.paidDate,amount:p.amountMinor,currency:p.currency});

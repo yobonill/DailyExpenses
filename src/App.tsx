@@ -1,3 +1,4 @@
+import { buildObligationResolutionUpdates, type ResolutionRequest } from "./lib/obligationResolution";
 import { AccountHistoryProvider } from "./components/finance/AccountHistory";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import "./styles.css";
@@ -70,6 +71,9 @@ function AuthenticatedApp({ user, onLogout, offlineSession }: { user: AppUserDef
   const financial = useFinancialData(user, { offlineOnly: offlineSession });
   const allExpenses = useMemo(() => mergedExpenses(financial.data, legacyExpensesState.expenses), [financial.data, legacyExpensesState.expenses]);
   const expensesState = { ...legacyExpensesState, expenses: allExpenses };
+  const resolveObligation = async (request: ResolutionRequest) => {
+    await financial.commitUpdates(buildObligationResolutionUpdates(financial.data,allExpenses,request,user.uid));
+  };
   const openMovement = (requested:MovementTarget, fromReview=false) => {
     if(fromReview) reviewScroll.current=window.scrollY;
     returnToReview.current=fromReview;
@@ -249,10 +253,10 @@ function AuthenticatedApp({ user, onLogout, offlineSession }: { user: AppUserDef
       case "capture": return <CaptureView data={financial.data} activeCardName={activeCard?.name} transferFeeRatePercent={financial.data.settings.transferFeeRatePercent} onCreate={handleCreateExpense} onSaved={() => showNotice("Gasto registrado en el sistema")} />;
       case "review": return null;
       case "closings": return <CycleReviewView data={financial.data} actor={user.uid} synced={combinedState === "synced" && combinedPendingCount===0} syncMessage={combinedMessage} pendingCount={combinedPendingCount} blockedCount={financial.blockedCount} onRetrySync={retryCombinedSync} onCommit={financial.commitUpdates} />;
-      case "dashboard": return <DashboardView data={financial.data} expenses={expensesState.expenses} onPay={(value) => actions.payObligation(value)} onPostpone={actions.postponeObligation} onSaveCardPaymentPlan={actions.saveCardPaymentPlan} onUpdateDashboardAccounts={(accountIds) => actions.updateSettings({ ...financial.data.settings, dashboardMoneyAccountIds: accountIds })} onNavigate={setView} onOpenBalanceHistory={openBalanceHistory} />;
-      case "budget": return <BudgetView data={financial.data} onSaveTemplate={actions.saveMonthlyTemplate} onArchiveTemplate={actions.archiveMonthlyTemplate} onCreateOneTime={actions.createOneTimeMonthly} onUpdateOneTime={actions.updateOneTimeMonthly} onReconcileStartingPoint={actions.reconcileStartingPoint} onPay={(value) => actions.payObligation(value)} onPostpone={(sourceType, sourceId, newDueDate) => actions.postponeObligation(sourceType, sourceId, newDueDate)} onReopen={(id) => actions.reopenObligation("monthly", id)} onCancel={actions.cancelMonthlyOccurrence} />;
+      case "dashboard": return <DashboardView data={financial.data} expenses={expensesState.expenses} onResolve={resolveObligation} onPay={(value) => actions.payObligation(value)} onPostpone={actions.postponeObligation} onSaveCardPaymentPlan={actions.saveCardPaymentPlan} onUpdateDashboardAccounts={(accountIds) => actions.updateSettings({ ...financial.data.settings, dashboardMoneyAccountIds: accountIds })} onNavigate={setView} onOpenBalanceHistory={openBalanceHistory} />;
+      case "budget": return <BudgetView data={financial.data} expenses={expensesState.expenses} onResolve={resolveObligation} onSaveTemplate={actions.saveMonthlyTemplate} onArchiveTemplate={actions.archiveMonthlyTemplate} onCreateOneTime={actions.createOneTimeMonthly} onUpdateOneTime={actions.updateOneTimeMonthly} onReconcileStartingPoint={actions.reconcileStartingPoint} onPay={(value) => actions.payObligation(value)} onPostpone={(sourceType, sourceId, newDueDate) => actions.postponeObligation(sourceType, sourceId, newDueDate)} onReopen={(id) => actions.reopenObligation("monthly", id)} />;
       case "income": return <IncomeView data={financial.data} onSaveTemplate={actions.saveIncomeTemplate} onCreateOneTime={actions.createOneTimeIncome} onReceive={actions.receiveIncome} onReopen={actions.reopenIncome} />;
-      case "future": return <FutureExpensesView data={financial.data} onSave={actions.saveNonMonthly} onPay={(value) => actions.payObligation(value)} onPostpone={(sourceType, sourceId, newDueDate) => actions.postponeObligation(sourceType, sourceId, newDueDate)} onReopen={(id) => actions.reopenObligation("nonMonthly", id)} onAllocate={actions.allocateSavings} />;
+      case "future": return <FutureExpensesView data={financial.data} expenses={expensesState.expenses} onResolve={resolveObligation} onSave={actions.saveNonMonthly} onPay={(value) => actions.payObligation(value)} onPostpone={(sourceType, sourceId, newDueDate) => actions.postponeObligation(sourceType, sourceId, newDueDate)} onReopen={(id) => actions.reopenObligation("nonMonthly", id)} onAllocate={actions.allocateSavings} />;
       case "goals": return <PurchaseGoalsView data={financial.data} onSave={actions.savePurchaseGoal} onAllocate={actions.allocatePurchaseGoalSavings} onSchedule={actions.schedulePurchaseGoal} onPurchaseDirect={handlePurchaseGoalDirect} onPurchaseCard={actions.purchaseGoalWithCard} onDiscard={actions.discardPurchaseGoal} onRelease={actions.releaseAllocation} />;
       case "savings": return renderFinancialHub("savings");
       case "cards": return renderFinancialHub("cards");

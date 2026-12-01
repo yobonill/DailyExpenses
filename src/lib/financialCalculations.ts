@@ -1,3 +1,4 @@
+import { isResolutionPayment, resolvedPaymentForOccurrence } from "./obligationResolutionMetadata";
 import type { Expense } from "../models/expense";
 import type {
   CardTransaction,
@@ -390,6 +391,8 @@ export interface CurrencyReportTotals {
   dailyCashSpending: number;
   dailyCardSpending: number;
   monthlyPaid: number;
+  /** Fulfilled budget amounts already recorded elsewhere or paid externally; excluded from household spending. */
+  obligationPaidWithoutNewSpending: number;
   monthlyPending: number;
   nonMonthlyPaid: number;
   nonMonthlyPending: number;
@@ -467,7 +470,7 @@ export const calculateReportTotals = (
   );
   const cashPaidObligations = payments.filter((payment) => payment.method !== "creditCard" && !payment.historical)
     .reduce((total, payment) => total + payment.amountMinor, 0);
-  const historicalBudgetCommitments = payments.filter((payment) => payment.historical
+  const historicalBudgetCommitments = payments.filter((payment) => payment.historical && !isResolutionPayment(payment)
     && payment.historicalSource !== "creditCardOpeningBalance")
     .reduce((total, payment) => total + payment.amountMinor, 0);
   const cardPaymentTotal = cardPayments.reduce(
@@ -490,7 +493,8 @@ export const calculateReportTotals = (
     .at(-1) || "0000-00-00";
   const endingCardDebt = Object.keys(data.creditCards)
     .reduce((total, cardId) => total + getCardDebtAtDate(data, cardId, currency, reportEndDate), 0);
-  const spending = dailySpending + monthlyPaid + nonMonthlyPaid + manualCardSpending + bankFees;
+  const obligationPaidWithoutNewSpending = [...monthly, ...nonMonthly].reduce((sum,item) => sum + (item.status === "paid" && resolvedPaymentForOccurrence(data,item) ? item.actualAmountMinor ?? item.expectedAmountMinor : 0),0);
+  const spending = dailySpending + monthlyPaid + nonMonthlyPaid - obligationPaidWithoutNewSpending + manualCardSpending + bankFees;
   const cashFlow = receivedIncome - dailyCashSpending - cashPaidObligations - cardPaymentCashOutflow - bankFees - savingsDeposits + savingsWithdrawals;
   const planningIncome = income.reduce(
     (total, item) => total + (item.status === "received" ? item.actualAmountMinor ?? item.expectedAmountMinor : item.expectedAmountMinor),
@@ -508,6 +512,7 @@ export const calculateReportTotals = (
     dailyCashSpending,
     dailyCardSpending,
     monthlyPaid,
+    obligationPaidWithoutNewSpending,
     monthlyPending,
     nonMonthlyPaid,
     nonMonthlyPending,

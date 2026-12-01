@@ -1,3 +1,4 @@
+import { assertSpendingNotLinked, isResolutionPayment } from "../lib/obligationResolutionMetadata";
 import { resolveTransferAmounts } from "../lib/transferAmounts";
 import { useMemo } from "react";
 import { validatePastDate } from "../lib/financialReview";
@@ -645,7 +646,8 @@ export const createFinanceActions = ({ data, user, commitUpdates }: ActionDepend
               .some((item) => item.planId === plan.id && item.id !== occurrence.id && item.status === "upcoming");
             if (!hasOtherPending) updates[`nonMonthlyExpenses/${plan.id}`] = { ...plan, ...meta(plan), active: false, archivedAt: now };
           }
-        } else {
+        } else if (plan.nextDueDate === occurrence.dueDate || plan.nextDueDate === occurrence.originalDueDate) {
+          // Paying a reopened historical occurrence must not advance a later scheduled due date.
           const nextDue = nextOccurrenceDate(
             plan.nextDueDate,
             plan.recurrenceKind as Exclude<NonMonthlyRecurrenceKind, "weekdays">,
@@ -665,6 +667,7 @@ export const createFinanceActions = ({ data, user, commitUpdates }: ActionDepend
     if (!occurrence?.paymentId) return;
     const payment = data.payments[occurrence.paymentId];
     if (!payment) return;
+    if (isResolutionPayment(payment)) throw new Error("Usa Desvincular / reabrir en la obligación. El gasto original se conservará.");
     const now = new Date().toISOString();
     const occurrencePath = sourceType === "monthly" ? "monthlyOccurrences" : "nonMonthlyOccurrences";
     const updates: Record<string, unknown> = {
@@ -1802,6 +1805,7 @@ export const createFinanceActions = ({ data, user, commitUpdates }: ActionDepend
   const reverseCardTransaction = bindAction(async (id: string) => {
     const transaction = data.cardTransactions[id];
     if (!transaction || transaction.reversedAt) return;
+    assertSpendingNotLinked(data,"cardTransaction",id);
     if (transaction.linkedPaymentId) throw new Error("Reabre la obligación vinculada para revertir este cargo.");
     if (transaction.linkedDailyExpenseId) throw new Error("Edita o elimina este gasto desde Historial para mantener ambos registros sincronizados.");
     const now = new Date().toISOString();
@@ -2105,7 +2109,7 @@ export const createFinanceActions = ({ data, user, commitUpdates }: ActionDepend
     cardId?: string,
   ) => {
     const payment = data.payments[paymentId];
-    if (!payment || payment.reversedAt || !payment.historical) throw new Error("El pago histórico ya no está disponible.");
+    if (!payment || payment.reversedAt || !payment.historical || isResolutionPayment(payment)) throw new Error("El pago histórico ya no está disponible.");
     if (method === "creditCard") {
       if (!cardId || !data.creditCards[cardId]) throw new Error("Selecciona la tarjeta usada para este pago histórico.");
     } else {

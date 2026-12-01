@@ -1,3 +1,4 @@
+import { linkedSpendingPayment, resolvedPaymentForOccurrence } from "../../lib/obligationResolutionMetadata";
 import { useMemo, useState } from "react";
 import { EXPENSE_CATEGORIES } from "../../config/financeCategories";
 import type { Expense } from "../../models/expense";
@@ -86,7 +87,9 @@ export function FinanceReportView({ data, expenses }: { data: FinancialData; exp
       expectedAmountMinor: number;
       actualAmountMinor?: number;
       status: string;
+      paymentId?: string;
     }) => {
+      if (resolvedPaymentForOccurrence(data,item)) return;
       const category = item.category || "Sin categoría";
       if (categoryFilter !== "all" && category !== categoryFilter) return;
       const row = readRow(category, item.currency);
@@ -111,6 +114,15 @@ export function FinanceReportView({ data, expenses }: { data: FinancialData; exp
         row.expected += amount;
         row.paid += amount;
       });
+    Object.values(data.cardTransactions)
+      .filter(item => item.type === "charge" && !item.reversedAt && linkedSpendingPayment(data,"cardTransaction",item.id) && isInSelectedPeriod(item.transactionDate,selectedPeriod,quincena))
+      .forEach(item => {
+        const category = item.category || "Sin categoría";
+        if (categoryFilter !== "all" && category !== categoryFilter) return;
+        const row = readRow(category,item.currency);
+        row.expected += item.amountMinor;
+        row.paid += item.amountMinor;
+      });
     const order = new Map<string, number>(
       ["Sin categoría", ...EXPENSE_CATEGORIES].map((category, index) => [category, index]),
     );
@@ -118,7 +130,7 @@ export function FinanceReportView({ data, expenses }: { data: FinancialData; exp
       (order.get(a.category) ?? 999) - (order.get(b.category) ?? 999)
       || a.category.localeCompare(b.category)
       || a.currency.localeCompare(b.currency));
-  }, [categoryFilter, data.monthlyOccurrences, data.nonMonthlyOccurrences, effectiveMonths, expenses, quincena]);
+  }, [categoryFilter, data.monthlyOccurrences, data.nonMonthlyOccurrences, data.payments, data.cardTransactions, effectiveMonths, expenses, quincena]);
 
   return (
     <section className="finance-page">
@@ -140,7 +152,7 @@ export function FinanceReportView({ data, expenses }: { data: FinancialData; exp
 
       <div className="report-detail-grid">
         <article><h2>Ingresos</h2><dl><div><dt>Esperados DOP</dt><dd>{formatCurrency(dop.expectedIncome, "DOP")}</dd></div><div><dt>Recibidos DOP</dt><dd>{formatCurrency(dop.receivedIncome, "DOP")}</dd></div><div><dt>Recibidos USD</dt><dd>{formatCurrency(usd.receivedIncome, "USD")}</dd></div></dl></article>
-        <article><h2>Gastos realizados</h2><dl><div><dt>Extras DOP</dt><dd>{formatCurrency(dop.dailySpending, "DOP")}</dd></div><div><dt>Extras USD</dt><dd>{formatCurrency(usd.dailySpending, "USD")}</dd></div><div><dt>Mensuales pagados</dt><dd>{formatCurrency(dop.monthlyPaid, "DOP")}</dd></div><div><dt>No mensuales pagados</dt><dd>{formatCurrency(dop.nonMonthlyPaid, "DOP")}</dd></div></dl></article>
+        <article><h2>Gastos realizados</h2><dl><div><dt>Extras DOP</dt><dd>{formatCurrency(dop.dailySpending, "DOP")}</dd></div><div><dt>Extras USD</dt><dd>{formatCurrency(usd.dailySpending, "USD")}</dd></div><div><dt>Mensuales cumplidos (presupuesto)</dt><dd>{formatCurrency(dop.monthlyPaid, "DOP")}</dd></div><div><dt>No mensuales cumplidos (presupuesto)</dt><dd>{formatCurrency(dop.nonMonthlyPaid, "DOP")}</dd></div>{dop.obligationPaidWithoutNewSpending > 0 && <div><dt>Cumplidos sin gasto adicional DOP (no duplicados)</dt><dd>{formatCurrency(dop.obligationPaidWithoutNewSpending,"DOP")}</dd></div>}{usd.obligationPaidWithoutNewSpending > 0 && <div><dt>Cumplidos sin gasto adicional USD (no duplicados)</dt><dd>{formatCurrency(usd.obligationPaidWithoutNewSpending,"USD")}</dd></div>}</dl></article>
         <article><h2>Obligaciones</h2><dl><div><dt>Mensuales pendientes</dt><dd>{formatCurrency(dop.monthlyPending, "DOP")}</dd></div><div><dt>No mensuales pendientes</dt><dd>{formatCurrency(dop.nonMonthlyPending, "DOP")}</dd></div><div><dt>Deuda tarjeta DOP</dt><dd>{formatCurrency(dop.endingCardDebt, "DOP")}</dd></div><div><dt>Deuda tarjeta USD</dt><dd>{formatCurrency(usd.endingCardDebt, "USD")}</dd></div></dl></article>
         <article><h2>Movimientos de efectivo</h2><dl><div><dt>Extras pagados sin crédito</dt><dd>{formatCurrency(dop.dailyCashSpending, "DOP")}</dd></div><div><dt>Salida real por pagos de tarjeta DOP</dt><dd>{formatCurrency(dop.cardPaymentCashOutflow, "DOP")}</dd></div><div><dt>Salida real por pagos de tarjeta USD</dt><dd>{formatCurrency(usd.cardPaymentCashOutflow, "USD")}</dd></div><div><dt>Pago de tarjeta registrado o previsto</dt><dd>{formatCurrency(cardProjection.totalCashCommitmentDopMinor, "DOP")}</dd></div><div><dt>Depósitos a ahorros</dt><dd>{formatCurrency(dop.savingsDeposits, "DOP")}</dd></div></dl></article>
       </div>
