@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="en"><meta charset="utf-8"><title>Daily Expenses storage recovery test</title>
+<h1>Storage recovery test (disposable origin only)</h1>
+<p>Run only on localhost:42873, with no actual Daily Expenses data on that origin. This does not contact Firebase.</p>
+<button id="run">Run storage regression</button><pre id="output"></pre>
+<script type="module">
+import { loadFinancialStorage, persistFinancialState, discardStoredFinancialState } from '../../src/lib/financialStorage.ts';
+import { createEmptyFinancialData, FINANCIAL_STATE_KEY } from '../../src/lib/financialState.ts';
+const output = document.querySelector('#output');
+const assert = (ok, text) => { if (!ok) throw Error(text); output.textContent += `PASS: ${text}\n`; };
+document.querySelector('#run').onclick = async () => {
+  if (!['localhost','127.0.0.1'].includes(location.hostname) || location.port !== '42873') { output.textContent = 'Refused: use a disposable localhost:42873 origin.'; return; }
+  if (localStorage.getItem(FINANCIAL_STATE_KEY) || await loadFinancialStorage()) { output.textContent = 'Refused: this origin already contains a financial cache. Use a clean test browser profile.'; return; }
+  document.querySelector('#run').disabled = true;
+  output.textContent = '';
+  const keys = [];
+  try {
+    const data = createEmptyFinancialData();
+    data.settings.testPadding = 'x'.repeat(3_800_000);
+    const pendingOperations = Array.from({length:6}, (_,i)=>({id:`test${i}`,createdAt:'2026-12-05T00:00:00Z',updates:{lastBackupAt:'test'},status:'pending'}));
+    localStorage.setItem(FINANCIAL_STATE_KEY, JSON.stringify({data,pendingOperations}));
+    localStorage.setItem('storageRecoveryTest.otherApp', 'preserve'); keys.push('storageRecoveryTest.otherApp');
+    let quota = false;
+    for(let i=0;i<100;i++) { const key=`storageRecoveryTest.fill${i}`; try { localStorage.setItem(key,'x'.repeat(100_000)); keys.push(key); } catch(e) { quota = e.name==='QuotaExceededError'; break; } }
+    assert(quota,'localStorage quota reproduced');
+    const migrated = await loadFinancialStorage();
+    assert(migrated.pendingOperations.length===6 && migrated.pendingOperations.every(op=>op.status==='blocked'),'all six legacy changes preserved but blocked');
+    assert(localStorage.getItem(FINANCIAL_STATE_KEY)===null,'legacy cache removed only after IDB commit');
+    assert(localStorage.getItem('storageRecoveryTest.otherApp')==='preserve','other app key unaffected');
+    assert((await loadFinancialStorage()).pendingOperations.length===6,'queue survives storage reload');
+    await discardStoredFinancialState();
+    assert(await loadFinancialStorage()===null,'queue and optimistic cache removed');
+    const confirmed = createEmptyFinancialData();
+    await persistFinancialState({data:confirmed,pendingOperations:[]},true);
+    assert((await loadFinancialStorage()).pendingOperations.length===0,'confirmed cache rebuild does not restore queue');
+    const large = {...confirmed,settings:{...confirmed.settings,testPadding:'a'.repeat(12*1024*1024)}};
+    await persistFinancialState({data:large,pendingOperations});
+    assert((await loadFinancialStorage()).data.settings.testPadding.length===12*1024*1024,'12 MiB IndexedDB cache persists');
+    let failed=false;
+    try { await persistFinancialState({data:confirmed,pendingOperations:[{...pendingOperations[0],updates:{invalid:()=>{}}}]}); } catch { failed=true; }
+    assert(failed,'forced structured-clone write failure');
+    const prior=await loadFinancialStorage();
+    assert(prior.data.settings.testPadding.length===12*1024*1024 && prior.pendingOperations.length===6,'failed transaction rolls back both cache and queue');
+    await discardStoredFinancialState();
+    assert(await loadFinancialStorage()===null,'large cache and outbox discard');
+    output.textContent+='\nALL STORAGE CHECKS PASSED';
+  } catch(e) { output.textContent += `\nFAIL: ${e.stack||e}`; }
+  finally { for(const key of keys) localStorage.removeItem(key); }
+};
+</script></html>

@@ -3,6 +3,7 @@ import { reviewMeta } from "../lib/financialReview";
 import type { Expense } from "../models/expense";
 import type { FinancialData } from "../models/finance";
 import { FINANCIAL_ROOT_PATH, FINANCIAL_SCHEMA_VERSION, normalizeFinancialData } from "../lib/financialState";
+import { discardStoredFinancialState } from "../lib/financialStorage";
 import { getAuthenticatedFirebaseServices } from "./firebase";
 import { downloadBlob } from "./excelBudgetExport";
 
@@ -87,6 +88,9 @@ export const restoreBackupAtomically = async (backup: DailyExpensesBackup): Prom
     expenses: expenseMap,
     [FINANCIAL_ROOT_PATH]: JSON.parse(JSON.stringify(restored)),
   });
-  localStorage.removeItem("dailyExpenses.localState.v1");
-  localStorage.removeItem("dailyExpenses.budget.localState.v1");
+  try { localStorage.removeItem("dailyExpenses.localState.v1"); } catch { /* cloud restore already succeeded */ }
+  // Restore succeeded in Firebase. Local cleanup is best effort; the next
+  // confirmed snapshot will replace the cache. Never report a failed cloud restore
+  // solely because post-restore cleanup failed.
+  try { await discardStoredFinancialState(); } catch (reason) { console.warn("Restaurado en Firebase; limpieza local pendiente", reason); }
 };

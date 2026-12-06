@@ -483,6 +483,8 @@ export interface LocalFinancialState {
 export interface UseFinancialDataResult {
   data: FinancialData;
   ready: boolean;
+  writable: boolean;
+  busy: boolean;
   syncState: SyncState;
   syncMessage: string;
   pendingCount: number;
@@ -492,5 +494,7 @@ export interface UseFinancialDataResult {
   commitUpdates: (updates: Record<string, unknown>) => Promise<void>;
   replaceData: (data: FinancialData) => Promise<void>;
   retrySync: () => Promise<void>;
-  discardPendingChanges: () => number;
+  discardPendingChanges: () => Promise<number>;
+  resetLocalDevice: () => Promise<number>;
+  compactSharedHistory: () => Promise<void>;
 }

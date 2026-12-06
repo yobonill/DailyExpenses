@@ -426,10 +426,17 @@ export const useExpenses = ({ offlineOnly = false }: UseExpensesOptions = {}): U
         remoteExpensesRef.current,
         current.pendingOperations,
       );
-      commitState({
-        expenses: mergedExpenses,
-        pendingOperations: current.pendingOperations,
-      });
+      const next = { expenses: mergedExpenses, pendingOperations: current.pendingOperations };
+      try { commitState(next); }
+      catch (reason) {
+        // A read-only refresh must not hide downloaded legacy history while
+        // financial localStorage migration is freeing space. The outbox is unchanged.
+        localStateRef.current = next;
+        setExpenses(next.expenses); setPendingCount(next.pendingOperations.length);
+        setSyncState("error"); setSyncMessage("Gastos descargados; no se pudo actualizar la copia local.");
+        appendSyncLog("Gastos", "error", expenseSyncErrorDetails(reason));
+        return;
+      }
 
       if (!current.pendingOperations.length) {
         setSyncState("synced");

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { onValue, ref, runTransaction, set, type Unsubscribe } from "firebase/database";
+import { get, onValue, ref, runTransaction, set, type Unsubscribe } from "firebase/database";
 import type { AppUserDefinition } from "../config/appUsers";
 import { createId } from "../lib/id";
 import {
@@ -10,7 +10,6 @@ import {
   migratePendingFinancialOperation,
   normalizeFinancialData,
   readLocalFinancialState,
-  storeLocalFinancialState,
 } from "../lib/financialState";
 import type {
   FinancialData,
@@ -22,6 +21,9 @@ import { isFinanciallyConsistent, reconcileVersionedUpdates } from "../lib/finan
 import { getAuthenticatedFirebaseServices } from "../services/firebase";
 import { appendSyncLog } from "../lib/syncLog";
 import { prepareReviewedUpdates } from "../lib/reviewedUpdates";
+import { reviewMeta } from "../lib/financialReview";
+import { compactStoredFingerprints } from "../lib/closingDigest";
+import { discardStoredFinancialState, loadFinancialStorage, persistFinancialState } from "../lib/financialStorage";
 
 export const toFirebaseCompatibleValue = <T,>(value: T): T =>
   JSON.parse(JSON.stringify(value)) as T;
@@ -67,374 +69,282 @@ export const isRetryableFinancialSyncError = (reason: unknown): boolean => {
   ].some((needle) => combined.includes(needle));
 };
 
-interface UseFinancialDataOptions {
-  offlineOnly?: boolean;
-}
+interface UseFinancialDataOptions { offlineOnly?: boolean }
+const emptyState = (): LocalFinancialState => ({ data: createEmptyFinancialData(), pendingOperations: [] });
+const visibleOperations = (operations: FinancialPendingOperation[]) => {
+  const blockedAt = operations.findIndex(op => op.status === "blocked");
+  return blockedAt < 0 ? operations : operations.slice(0, blockedAt);
+};
 
-type OperationResult = "success" | "retryable-error" | "blocked";
-
-export const useFinancialData = (
-  user: AppUserDefinition,
-  { offlineOnly = false }: UseFinancialDataOptions = {},
-): UseFinancialDataResult => {
-  const initial = readLocalFinancialState();
-  const [data, setData] = useState(initial.data);
-  const [ready, setReady] = useState(offlineOnly);
-  const [pendingOperations, setPendingOperations] = useState(initial.pendingOperations);
-  const [syncState, setSyncState] = useState<UseFinancialDataResult["syncState"]>(offlineOnly ? "offline" : "connecting");
-  const [syncMessage, setSyncMessage] = useState(offlineOnly
-    ? "Modo sin conexión · los cambios se guardarán en este dispositivo"
-    : "Conectando datos financieros…");
+export const useFinancialData = (user: AppUserDefinition, { offlineOnly = false }: UseFinancialDataOptions = {}): UseFinancialDataResult => {
+  const [state, setState] = useState(emptyState);
+  const [ready, setReady] = useState(false);
+  const [writable, setWritable] = useState(false);
+  const [syncState, setSyncState] = useState<UseFinancialDataResult["syncState"]>("connecting");
+  const [syncMessage, setSyncMessage] = useState("Cargando datos financieros…");
   const [canDiscardPendingChanges, setCanDiscardPendingChanges] = useState(false);
-
-  const localRef = useRef<LocalFinancialState>(initial);
-  const remoteRef = useRef<FinancialData>(createEmptyFinancialData());
+  const [busy, setBusy] = useState(false);
+  const localRef = useRef(state);
+  const remoteRef = useRef<FinancialData | null>(null);
   const connectedRef = useRef(false);
-  const remoteLoadedRef = useRef(false);
-  const mountedRef = useRef(true);
-  const syncingRef = useRef(false);
-  const conflictMessageRef = useRef("");
+  const readyRef = useRef(false);
+  const healthyRef = useRef(false);
+  const busyRef = useRef(false);
+  const maintenanceRef = useRef(false);
+  const initializedRef = useRef(false);
+  const generation = useRef(0);
+  const serial = useRef<Promise<unknown>>(Promise.resolve());
 
-  const commitState = useCallback((next: LocalFinancialState) => {
-    storeLocalFinancialState(next);
-    localRef.current = next;
-    if (mountedRef.current) {
-      setData(next.data);
-      setPendingOperations(next.pendingOperations);
-    }
+  const exclusive = useCallback(<T,>(fn: () => Promise<T>): Promise<T> => {
+    const result = serial.current.then(fn, fn);
+    serial.current = result.catch(() => undefined);
+    return result;
   }, []);
-
-  const removePending = useCallback((operationId: string) => {
-    const current = localRef.current;
-    commitState({
-      ...current,
-      pendingOperations: current.pendingOperations.filter((item) => item.id !== operationId),
-    });
-  }, [commitState]);
-
-  const markBlocked = useCallback((operation: FinancialPendingOperation, reason: unknown) => {
-    const technical = syncErrorDetails(reason);
-    const userMessage = syncErrorMessage(reason);
-    const now = new Date().toISOString();
-    const current = localRef.current;
-    commitState({
-      ...current,
-      pendingOperations: current.pendingOperations.map((item) => item.id === operation.id
-        ? { ...item, status: "blocked", blockedAt: now, lastError: technical || userMessage }
-        : item),
-    });
-    appendSyncLog("Presupuesto", "error", `${userMessage} El cambio quedó bloqueado para evitar reintentos infinitos. Detalle técnico: ${technical}`);
-    if (mountedRef.current) {
-      setSyncState("error");
-      setSyncMessage("Hay un cambio financiero bloqueado. Revisa Configuración → Diagnóstico de sincronización.");
+  const report = useCallback((status: UseFinancialDataResult["syncState"], message: string) => {
+    setSyncState(status); setSyncMessage(message);
+  }, []);
+  const publish = useCallback((next: LocalFinancialState) => {
+    localRef.current = next; setState(next);
+  }, []);
+  const setAvailable = useCallback((available: boolean) => {
+    readyRef.current = available; setReady(available); setWritable(available && healthyRef.current && (offlineOnly || !navigator.onLine || remoteRef.current !== null));
+  }, [offlineOnly]);
+  const storageError = useCallback((reason: unknown) => {
+    healthyRef.current = false; setWritable(false);
+    const message = `Almacenamiento local no disponible. No se guardarán cambios nuevos. ${syncErrorDetails(reason)}`;
+    report("error", message); appendSyncLog("Presupuesto", "error", message);
+  }, [report]);
+  // All callers serialize changes through exclusive(). Local edits/queue changes
+  // are published only after a durable commit; remote snapshots can still render
+  // if the cache write fails. A read failure must never overwrite an unknown queue.
+  const persistAndPublish = useCallback(async (next: LocalFinancialState, cacheOnly = false) => {
+    if (!healthyRef.current) {
+      if (cacheOnly) { publish(next); return; }
+      throw new Error("No hay almacenamiento local disponible. Restablece este dispositivo o vuelve a abrir la aplicación.");
     }
-  }, [commitState]);
-
-  const executeOperation = useCallback(async (
-    rawOperation: FinancialPendingOperation,
-    forceBlocked = false,
-  ): Promise<OperationResult> => {
-    if (offlineOnly || !navigator.onLine || !connectedRef.current) return "retryable-error";
-    const operation = migratePendingFinancialOperation(rawOperation);
-    if (operation.status === "blocked" && !forceBlocked) return "blocked";
-
-    // Persist local migration before retrying an operation created by v2.2.0.
-    if (JSON.stringify(operation) !== JSON.stringify(rawOperation)) {
-      const current = localRef.current;
-      commitState({
-        ...current,
-        pendingOperations: current.pendingOperations.map((item) => item.id === operation.id ? operation : item),
-      });
+    try { await persistFinancialState(next, cacheOnly); }
+    catch (reason) {
+      storageError(reason);
+      if (cacheOnly) { publish(next); return; }
+      throw new Error("No se guardó el cambio: falló el almacenamiento local.");
     }
+    publish(next);
+  }, [publish, storageError]);
 
+  const showStatus = useCallback(() => {
+    if (!healthyRef.current) return;
+    if (!readyRef.current) { report("connecting", "Esperando datos financieros de Firebase…"); return; }
+    if (localRef.current.pendingOperations.some(op => op.status === "blocked")) {
+      report("error", "Hay cambios bloqueados. Puedes descartarlos o reintentar manualmente en Configuración.");
+    } else if (offlineOnly || !connectedRef.current || !remoteRef.current || !navigator.onLine) {
+      report("offline", "Datos locales · sin confirmación actual de Firebase.");
+    } else if (!localRef.current.pendingOperations.length) {
+      report("synced", "Sincronizado");
+    } else report("saving", "Cambios pendientes de sincronizar…");
+  }, [offlineOnly, report]);
+
+  const syncQueue = useCallback(async (forceBlocked = false) => {
+    if (busyRef.current || !initializedRef.current || !healthyRef.current || offlineOnly || !connectedRef.current || !remoteRef.current || !navigator.onLine) return;
+    if (!localRef.current.pendingOperations.length || (localRef.current.pendingOperations[0].status === "blocked" && !forceBlocked)) { showStatus(); return; }
+    busyRef.current = true; setBusy(true);
+    const session = generation.current;
     try {
-      setSyncState("saving");
-      setSyncMessage("Sincronizando datos financieros…");
-      const { database } = getAuthenticatedFirebaseServices();
-      let rejected = false;
-      if (operation.replaceRoot) {
-        await set(ref(database, FINANCIAL_ROOT_PATH), toFirebaseCompatibleValue(operation.replaceRoot));
-        remoteRef.current = normalizeFinancialData(operation.replaceRoot);
-        remoteLoadedRef.current = true;
-        if (mountedRef.current) setCanDiscardPendingChanges(true);
-      } else {
-        const result = await runTransaction(ref(database, FINANCIAL_ROOT_PATH), (currentValue) => {
-          const current = normalizeFinancialData(currentValue);
-          const reconciled = reconcileVersionedUpdates(current, toFirebaseCompatibleValue(operation.updates));
-          if (reconciled.conflict) return undefined;
-          const candidate = applyFinancialUpdates(current, reconciled.updates);
-          return isFinanciallyConsistent(candidate)
-            ? toFirebaseCompatibleValue(candidate)
-            : undefined;
-        }, { applyLocally: false });
-        if (!result.committed) {
-          rejected = true;
-          conflictMessageRef.current = "Otro cambio se guardó primero o el movimiento dejaría datos inconsistentes. Se conservó la versión compartida.";
-          remoteRef.current = normalizeFinancialData(result.snapshot.val());
-          remoteLoadedRef.current = true;
-          if (mountedRef.current) setCanDiscardPendingChanges(true);
-        } else {
-          remoteRef.current = normalizeFinancialData(result.snapshot.val());
-          remoteLoadedRef.current = true;
-          if (mountedRef.current) setCanDiscardPendingChanges(true);
-        }
-      }
-      if (rejected) {
-        appendSyncLog("Presupuesto", "error", conflictMessageRef.current);
-        const remaining = localRef.current.pendingOperations.filter((item) => item.id !== operation.id);
-        commitState({
-          data: applyPendingFinancialOperations(remoteRef.current, remaining),
-          pendingOperations: remaining,
-        });
-      } else {
-        removePending(operation.id);
-      }
-      return "success";
-    } catch (reason) {
-      console.error("[Daily Expenses] Error al sincronizar datos financieros", reason);
-      const errorMessage = syncErrorMessage(reason);
-      const technical = syncErrorDetails(reason);
-      if (isRetryableFinancialSyncError(reason)) {
-        appendSyncLog("Presupuesto", "error", `${errorMessage} Se reintentará automáticamente. Detalle técnico: ${technical}`);
-        if (mountedRef.current) {
-          setSyncState(navigator.onLine ? "error" : "offline");
-          setSyncMessage(`${errorMessage} Guardado localmente; se reintentará cuando vuelva la conexión.`);
-        }
-        return "retryable-error";
-      }
-      markBlocked(operation, reason);
-      return "blocked";
-    }
-  }, [commitState, markBlocked, offlineOnly, removePending]);
-
-  const syncQueue = useCallback(async (forceBlocked: boolean) => {
-    if (syncingRef.current) return;
-    const initialCount = localRef.current.pendingOperations.length;
-    if (offlineOnly || !navigator.onLine || !connectedRef.current) {
-      setSyncState("offline");
-      const message = offlineOnly
-        ? "Modo sin conexión activo."
-        : navigator.onLine
-          ? "Firebase no ha confirmado conexión. Revisa la sesión o la red y vuelve a intentar."
-          : "El dispositivo no tiene conexión a internet.";
-      setSyncMessage(`${message} Los datos financieros permanecen en este dispositivo.`);
-      if (initialCount > 0) appendSyncLog("Presupuesto", "info", `${message} Pendientes: ${initialCount}.`);
-      return;
-    }
-    if (!initialCount) {
-      setSyncState("synced");
-      setSyncMessage("Sincronizado");
-      return;
-    }
-
-    syncingRef.current = true;
-    try {
-      while (connectedRef.current && navigator.onLine && !offlineOnly) {
-        const operation = localRef.current.pendingOperations[0];
-        if (!operation) break;
-        if (operation.status === "blocked" && !forceBlocked) {
-          setSyncState("error");
-          setSyncMessage("Hay un cambio financiero bloqueado. Revisa Configuración → Diagnóstico de sincronización.");
+      while (generation.current === session && connectedRef.current && navigator.onLine && healthyRef.current) {
+        const op = localRef.current.pendingOperations[0];
+        if (!op || (op.status === "blocked" && !forceBlocked)) break;
+        report("saving", "Sincronizando datos financieros…");
+        try {
+          const { database } = getAuthenticatedFirebaseServices();
+          const root = ref(database, FINANCIAL_ROOT_PATH);
+          let confirmed: FinancialData;
+          if (op.replaceRoot) {
+            // A replacement is an explicitly confirmed legacy operation, never an initialization.
+            await set(root, toFirebaseCompatibleValue(op.replaceRoot));
+            confirmed = normalizeFinancialData(op.replaceRoot);
+          } else {
+            const result = await runTransaction(root, currentValue => {
+              if (!currentValue || currentValue.schemaVersion !== 1) return undefined;
+              const current = normalizeFinancialData(currentValue);
+              const reconciled = reconcileVersionedUpdates(current, toFirebaseCompatibleValue(op.updates));
+              if (reconciled.conflict) return undefined;
+              const candidate = applyFinancialUpdates(current, reconciled.updates);
+              return isFinanciallyConsistent(candidate) ? toFirebaseCompatibleValue(candidate) : undefined;
+            }, { applyLocally: false });
+            if (!result.committed) throw new Error("El cambio entra en conflicto con Firebase o dejaría datos inconsistentes. Descártalo o revisa el movimiento.");
+            confirmed = normalizeFinancialData(result.snapshot.val());
+          }
+          if (generation.current !== session) break;
+          await exclusive(async () => {
+            // If the acknowledgement cannot be persisted, stop retries and retain the durable outbox.
+            remoteRef.current = confirmed;
+            const pendingOperations = localRef.current.pendingOperations.filter(item => item.id !== op.id);
+            await persistAndPublish({ data: applyPendingFinancialOperations(confirmed, visibleOperations(pendingOperations)), pendingOperations });
+          });
+          forceBlocked = false;
+        } catch (reason) {
+          if (generation.current !== session || !healthyRef.current) break;
+          const details = syncErrorDetails(reason);
+          appendSyncLog("Presupuesto", "error", details);
+          if (isRetryableFinancialSyncError(reason)) { report("offline", `Pendiente de sincronizar: ${details}`); break; }
+          try {
+            await exclusive(async () => {
+              const current = localRef.current;
+              const pendingOperations = current.pendingOperations.map(item => item.id === op.id
+                ? { ...item, status: "blocked" as const, blockedAt: new Date().toISOString(), lastError: details } : item);
+              await persistAndPublish({ data: remoteRef.current ? applyPendingFinancialOperations(remoteRef.current, visibleOperations(pendingOperations)) : current.data, pendingOperations });
+            });
+          } catch { /* storageError already surfaced */ }
+          if (healthyRef.current) report("error", `Cambio bloqueado: ${details}`);
           break;
         }
-        const result = await executeOperation(operation, forceBlocked);
-        if (result !== "success") break;
-        forceBlocked = false;
       }
+      if (generation.current === session && healthyRef.current && !localRef.current.pendingOperations.length) showStatus();
     } finally {
-      syncingRef.current = false;
+      busyRef.current = false; setBusy(false);
     }
-
-    if (!localRef.current.pendingOperations.length && mountedRef.current) {
-      if (conflictMessageRef.current) {
-        setSyncState("error");
-        setSyncMessage(conflictMessageRef.current);
-        conflictMessageRef.current = "";
-      } else {
-        setSyncState("synced");
-        setSyncMessage("Sincronizado");
-        if (initialCount > 0) appendSyncLog("Presupuesto", "success", `${initialCount} cambio${initialCount === 1 ? "" : "s"} sincronizado${initialCount === 1 ? "" : "s"} correctamente.`);
-      }
-    }
-  }, [executeOperation, offlineOnly]);
+  }, [exclusive, offlineOnly, persistAndPublish, report, showStatus]);
 
   const retrySync = useCallback(async () => {
+    if (localRef.current.pendingOperations[0]?.status === "blocked" && !window.confirm("Este cambio estaba bloqueado. ¿Intentar enviarlo a Firebase? Si no quieres conservarlo, usa Descartar pendientes de Presupuesto.")) return;
     await syncQueue(true);
   }, [syncQueue]);
 
-  const autoRetrySync = useCallback(async () => {
-    await syncQueue(false);
-  }, [syncQueue]);
+  // One destructive LOCAL action, no Firebase writes. Require a confirmed online
+  // snapshot and stop the queue before reading it. No in-flight write can be undone.
+  const resetLocalDevice = useCallback(async (): Promise<number> => {
+    if (busyRef.current || !initializedRef.current || offlineOnly || !navigator.onLine || !connectedRef.current || !remoteRef.current) throw new Error("Espera a que Firebase esté conectado y no haya una escritura en curso.");
+    busyRef.current = true; maintenanceRef.current = true; setBusy(true);
+    try {
+      return await exclusive(async () => {
+        const { database } = getAuthenticatedFirebaseServices();
+        const snapshot = await get(ref(database, FINANCIAL_ROOT_PATH));
+        if (!connectedRef.current || !snapshot.exists() || snapshot.val()?.schemaVersion !== 1) throw new Error("No se pudo confirmar una copia válida en Firebase. No se descartó nada.");
+        const confirmed = normalizeFinancialData(snapshot.val());
+        const count = localRef.current.pendingOperations.length;
+        await discardStoredFinancialState();
+        healthyRef.current = true;
+        remoteRef.current = confirmed;
+        publish({ data: confirmed, pendingOperations: [] });
+        // Queue was already deleted durably. A cache error cannot restore it.
+        try { await persistFinancialState(localRef.current, true); }
+        catch (reason) { storageError(reason); }
+        setAvailable(true); showStatus();
+        appendSyncLog("Presupuesto", "info", `${count} cambios locales descartados. Datos recargados de Firebase; no se escribió en la nube.`);
+        return count;
+      });
+    } finally { busyRef.current = false; maintenanceRef.current = false; setBusy(false); }
+  }, [exclusive, offlineOnly, publish, setAvailable, showStatus, storageError]);
 
-  const discardPendingChanges = useCallback((): number => {
-    const count = localRef.current.pendingOperations.length;
-    if (!count || !remoteLoadedRef.current) return 0;
-    commitState({ data: remoteRef.current, pendingOperations: [] });
-    appendSyncLog("Presupuesto", "info", `${count} cambio${count === 1 ? "" : "s"} financiero${count === 1 ? "" : "s"} local${count === 1 ? "" : "es"} descartado${count === 1 ? "" : "s"}.`);
-    if (connectedRef.current && navigator.onLine && !offlineOnly) {
-      setSyncState("synced");
-      setSyncMessage("Sincronizado");
-    } else {
-      setSyncState("offline");
-      setSyncMessage("Cambios locales descartados · datos compartidos conservados en este dispositivo");
-    }
-    return count;
-  }, [commitState, offlineOnly]);
+  const compactSharedHistory = useCallback(async (): Promise<void> => {
+    if (busyRef.current || !healthyRef.current || !remoteRef.current || !connectedRef.current || offlineOnly || localRef.current.pendingOperations.length) throw new Error("Se requiere conexión y cero cambios pendientes antes de compactar.");
+    busyRef.current = true; maintenanceRef.current = true; setBusy(true);
+    try {
+      await exclusive(async () => {
+      if (localRef.current.pendingOperations.length) throw new Error("Hay cambios locales pendientes.");
+      const { database } = getAuthenticatedFirebaseServices();
+      const result = await runTransaction(ref(database, FINANCIAL_ROOT_PATH), raw => {
+        if (!raw || raw.schemaVersion !== 1) return undefined;
+        const compacted = compactStoredFingerprints(raw);
+        if (compacted === raw) return undefined;
+        return toFirebaseCompatibleValue({ ...compacted, reviewControl: reviewMeta(user.uid, raw.reviewControl) });
+      }, { applyLocally: false });
+      if (result.committed) appendSyncLog("Presupuesto", "success", "Firmas históricas compactadas sin cambiar saldos ni estados de cierre.");
+      else if (!result.snapshot.exists()) throw new Error("No se pudo confirmar la base compartida.");
+      });
+    } finally { busyRef.current = false; maintenanceRef.current = false; setBusy(false); }
+  }, [exclusive, offlineOnly, user.uid]);
 
-  const queueOperation = useCallback(async (rawOperation: FinancialPendingOperation) => {
-    const operation = migratePendingFinancialOperation({ ...rawOperation, status: rawOperation.status || "pending" });
-    const current = localRef.current;
-    const nextData = operation.replaceRoot
-      ? normalizeFinancialData(operation.replaceRoot)
-      : applyFinancialUpdates(current.data, operation.updates);
-    commitState({
-      data: nextData,
-      pendingOperations: [...current.pendingOperations, operation],
+  const queueOperation = useCallback(async (build: (current: FinancialData) => FinancialPendingOperation | null) => {
+    await exclusive(async () => {
+      if (maintenanceRef.current) throw new Error("Hay una operación de recuperación en curso.");
+      if (!initializedRef.current || !readyRef.current || !healthyRef.current || (!offlineOnly && navigator.onLine && !remoteRef.current)) throw new Error("Los datos financieros no están disponibles para guardar.");
+      if (localRef.current.pendingOperations.some(item => item.status === "blocked")) throw new Error("Resuelve o descarta los cambios bloqueados antes de registrar otros.");
+      const current = localRef.current;
+      const op = build(current.data);
+      if (!op) return;
+      const operation = migratePendingFinancialOperation(op);
+      const next = { data: operation.replaceRoot ? normalizeFinancialData(operation.replaceRoot) : applyFinancialUpdates(current.data, operation.updates), pendingOperations: [...current.pendingOperations, operation] };
+      await persistAndPublish(next);
+      showStatus();
     });
-    if (offlineOnly || !navigator.onLine || !connectedRef.current) {
-      setSyncState("offline");
-      setSyncMessage("Guardado en este dispositivo · pendiente de sincronizar");
-      return;
-    }
-    void autoRetrySync();
-  }, [autoRetrySync, commitState, offlineOnly]);
+    void syncQueue();
+  }, [exclusive, offlineOnly, persistAndPublish, showStatus, syncQueue]);
 
   const commitUpdates = useCallback(async (updates: Record<string, unknown>) => {
     if (!Object.keys(updates).length) return;
-    const reviewed = prepareReviewedUpdates(localRef.current.data, updates, user.uid, {
-      warn: message => window.alert(message), confirm: message => window.confirm(message),
-    });
-    await queueOperation({
-      id: createId(),
-      createdAt: new Date().toISOString(),
-      updates: reviewed,
-      status: "pending",
-    });
+    await queueOperation(current => ({ id: createId(), createdAt: new Date().toISOString(), status: "pending",
+      updates: prepareReviewedUpdates(current, updates, user.uid, { warn: message => window.alert(message), confirm: message => window.confirm(message) }) }));
   }, [queueOperation, user.uid]);
 
   const replaceData = useCallback(async (replacement: FinancialData) => {
-    await queueOperation({
-      id: createId(),
-      createdAt: new Date().toISOString(),
-      updates: {},
-      replaceRoot: normalizeFinancialData(replacement),
-      status: "pending",
-    });
+    await queueOperation(() => ({ id: createId(), createdAt: new Date().toISOString(), updates: {}, replaceRoot: normalizeFinancialData(replacement), status: "pending" }));
   }, [queueOperation]);
 
   useEffect(() => {
-    mountedRef.current = true;
-    if (offlineOnly) {
-      connectedRef.current = false;
-      remoteLoadedRef.current = false;
-      setCanDiscardPendingChanges(false);
-      setReady(true);
-      setSyncState("offline");
-      setSyncMessage(localRef.current.pendingOperations.length
-        ? `Modo sin conexión · ${localRef.current.pendingOperations.length} cambio${localRef.current.pendingOperations.length === 1 ? "" : "s"} pendiente${localRef.current.pendingOperations.length === 1 ? "" : "s"}`
-        : "Modo sin conexión · datos disponibles en este dispositivo");
-      return () => { mountedRef.current = false; };
-    }
-
-    let unsubscribeData: Unsubscribe | undefined;
-    let unsubscribeConnection: Unsubscribe | undefined;
-    let database: ReturnType<typeof getAuthenticatedFirebaseServices>["database"];
-    try {
-      database = getAuthenticatedFirebaseServices().database;
-    } catch (reason) {
-      setReady(true);
-      setSyncState("error");
-      setSyncMessage(syncErrorMessage(reason));
-      return () => { mountedRef.current = false; };
-    }
-
-    const refresh = () => {
-      const current = localRef.current;
-      remoteLoadedRef.current = true;
-      setCanDiscardPendingChanges(true);
-      commitState({
-        data: applyPendingFinancialOperations(remoteRef.current, current.pendingOperations),
-        pendingOperations: current.pendingOperations,
-      });
-      setReady(true);
-      if (!current.pendingOperations.length) {
-        setSyncState("synced");
-        setSyncMessage("Sincronizado");
-      } else if (current.pendingOperations.some((item) => item.status === "blocked")) {
-        setSyncState("error");
-        setSyncMessage("Hay un cambio financiero bloqueado. Revisa Configuración → Diagnóstico de sincronización.");
+    const session = ++generation.current;
+    let stopData: Unsubscribe | undefined, stopConnection: Unsubscribe | undefined;
+    const active = () => generation.current === session;
+    connectedRef.current = false; remoteRef.current = null; initializedRef.current = false;
+    setCanDiscardPendingChanges(false);
+    const start = async () => {
+      try {
+        const saved = await loadFinancialStorage();
+        if (!active()) return;
+        healthyRef.current = true;
+        publish(saved || emptyState()); setAvailable(Boolean(saved) && (offlineOnly || !navigator.onLine));
+      } catch (reason) {
+        if (!active()) return;
+        // Preserve legacy data for inspection; do not replay or persist an unknown queue.
+        const saved = readLocalFinancialState();
+        publish(saved); storageError(reason); setAvailable(false);
       }
-    };
-
-    unsubscribeConnection = onValue(ref(database, ".info/connected"), (snapshot) => {
-      connectedRef.current = snapshot.val() === true;
-      if (connectedRef.current) void autoRetrySync();
-      else {
-        setSyncState("offline");
-        setSyncMessage(navigator.onLine
-          ? "Firebase no ha confirmado conexión · datos financieros disponibles en este dispositivo"
-          : "Sin internet · datos financieros disponibles en este dispositivo");
-      }
-    });
-
-    unsubscribeData = onValue(
-      ref(database, FINANCIAL_ROOT_PATH),
-      (snapshot) => {
-        if (!snapshot.exists()) {
-          const initialData = normalizeFinancialData(localRef.current.data);
-          remoteRef.current = initialData;
-          if (!localRef.current.pendingOperations.length) {
-            void set(ref(database, FINANCIAL_ROOT_PATH), toFirebaseCompatibleValue(initialData));
+      initializedRef.current = true;
+      if (offlineOnly) { showStatus(); return; }
+      try {
+        const { database } = getAuthenticatedFirebaseServices();
+        stopConnection = onValue(ref(database, ".info/connected"), snapshot => {
+          if (!active()) return;
+          connectedRef.current = snapshot.val() === true;
+          setCanDiscardPendingChanges(Boolean(connectedRef.current && remoteRef.current));
+          if (!busyRef.current) showStatus();
+          if (connectedRef.current) void syncQueue();
+        });
+        stopData = onValue(ref(database, FINANCIAL_ROOT_PATH), snapshot => {
+          if (!active()) return;
+          if (!snapshot.exists() || snapshot.val()?.schemaVersion !== 1) {
+            remoteRef.current = null; setCanDiscardPendingChanges(false); setAvailable(false);
+            report("error", "Firebase no devolvió una base financiera válida. No se inicializará ni reemplazará automáticamente."); return;
           }
-        } else {
-          remoteRef.current = normalizeFinancialData(snapshot.val());
-        }
-        refresh();
-      },
-      (reason) => {
-        console.error("[Daily Expenses] Error al cargar datos financieros", reason);
-        const errorMessage = syncErrorMessage(reason);
-        appendSyncLog("Presupuesto", "error", `No se pudieron cargar los datos financieros compartidos. ${errorMessage} Detalle técnico: ${syncErrorDetails(reason)}`);
-        setReady(true);
-        setSyncState(navigator.onLine ? "error" : "offline");
-        setSyncMessage(navigator.onLine ? errorMessage : "Sin internet · usando los datos guardados en este dispositivo");
-      },
-    );
-
-    return () => {
-      mountedRef.current = false;
-      connectedRef.current = false;
-      unsubscribeData?.();
-      unsubscribeConnection?.();
+          const confirmed = normalizeFinancialData(snapshot.val());
+          void exclusive(async () => {
+            if (!active()) return;
+            remoteRef.current = confirmed;
+            const pendingOperations = localRef.current.pendingOperations;
+            // Blocked legacy operations are visible in the diagnostics but never
+            // overlaid on the confirmed balances after this recovery upgrade.
+            const visible = visibleOperations(pendingOperations);
+            await persistAndPublish({ data: applyPendingFinancialOperations(confirmed, visible), pendingOperations }, true);
+            if (!active()) return;
+            setAvailable(true); setCanDiscardPendingChanges(connectedRef.current);
+            if (!busyRef.current) showStatus();
+          }).then(() => { if (active()) void syncQueue(); }).catch(reason => { if (active()) storageError(reason); });
+        }, reason => { if (active()) report("error", `No se pudieron cargar los datos compartidos: ${syncErrorMessage(reason)}`); });
+      } catch (reason) { if (active()) report("error", syncErrorMessage(reason)); }
     };
-  }, [autoRetrySync, commitState, offlineOnly, user.uid]);
+    void start();
+    return () => { ++generation.current; connectedRef.current = false; stopData?.(); stopConnection?.(); };
+  }, [exclusive, offlineOnly, persistAndPublish, publish, report, setAvailable, showStatus, storageError, syncQueue, user.uid]);
 
   useEffect(() => {
-    const retryWhenOnline = () => { if (!offlineOnly) void autoRetrySync(); };
-    const retryWhenVisible = () => {
-      if (!offlineOnly && document.visibilityState === "visible") void autoRetrySync();
-    };
-    window.addEventListener("online", retryWhenOnline);
-    document.addEventListener("visibilitychange", retryWhenVisible);
-    return () => {
-      window.removeEventListener("online", retryWhenOnline);
-      document.removeEventListener("visibilitychange", retryWhenVisible);
-    };
-  }, [autoRetrySync, offlineOnly]);
+    const retry = () => { if (!offlineOnly) void syncQueue(); };
+    const visible = () => { if (document.visibilityState === "visible") retry(); };
+    window.addEventListener("online", retry); document.addEventListener("visibilitychange", visible);
+    return () => { window.removeEventListener("online", retry); document.removeEventListener("visibilitychange", visible); };
+  }, [offlineOnly, syncQueue]);
 
-  const blockedCount = pendingOperations.filter((item) => item.status === "blocked").length;
-  return {
-    data,
-    ready,
-    syncState,
-    syncMessage,
-    pendingCount: pendingOperations.length,
-    blockedCount,
-    pendingOperations,
-    canDiscardPendingChanges,
-    commitUpdates,
-    replaceData,
-    retrySync,
-    discardPendingChanges,
-  };
+  return { data: state.data, ready, writable, busy, syncState, syncMessage,
+    pendingOperations: state.pendingOperations, pendingCount: state.pendingOperations.length,
+    blockedCount: state.pendingOperations.filter(item => item.status === "blocked").length,
+    canDiscardPendingChanges, commitUpdates, replaceData, retrySync,
+    discardPendingChanges: resetLocalDevice, resetLocalDevice, compactSharedHistory };
 };

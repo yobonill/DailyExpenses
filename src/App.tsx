@@ -19,7 +19,8 @@ import { useExpenses } from "./hooks/useExpenses";
 import { useFinancialData } from "./hooks/useFinancialData";
 import { useFinanceActions, createFinanceActions } from "./hooks/useFinanceActions";
 import { buildExpenseUpdates, collapsePatchVersions, mergedExpenses, newExpense } from "./lib/movementEditing";
-import { applyFinancialUpdates, hasLocalFinancialState } from "./lib/financialState";
+import { applyFinancialUpdates } from "./lib/financialState";
+import { hasFinancialCache } from "./lib/financialStorage";
 import { toLocalDateKey } from "./lib/date";
 import type { MovementTarget } from "./lib/movementEditing";
 import { MovementEditor } from "./components/MovementEditor";
@@ -124,16 +125,16 @@ function AuthenticatedApp({ user, onLogout, offlineSession }: { user: AppUserDef
   }, [financial.data, financial.ready, showNotice]);
 
   useEffect(() => {
-    if (!financial.ready) return;
-    void generateRecurring();
-  }, [financial.ready, generateRecurring]);
+    if (!financial.writable || financial.blockedCount || financial.busy) return;
+    void generateRecurring().catch(reason => console.warn("Generación pendiente", reason));
+  }, [financial.writable, financial.blockedCount, financial.busy, generateRecurring]);
 
   useEffect(() => {
-    const refresh = () => { if (financial.ready) void generateRecurring(); };
+    const refresh = () => { if (financial.writable && !financial.blockedCount && !financial.busy) void generateRecurring().catch(reason => console.warn("Generación pendiente", reason)); };
     window.addEventListener("focus", refresh);
     document.addEventListener("visibilitychange", refresh);
     return () => { window.removeEventListener("focus", refresh); document.removeEventListener("visibilitychange", refresh); };
-  }, [financial.ready, generateRecurring]);
+  }, [financial.writable, financial.blockedCount, financial.busy, generateRecurring]);
 
   const handleInstall = async () => {
     const result = await install();
@@ -263,7 +264,7 @@ function AuthenticatedApp({ user, onLogout, offlineSession }: { user: AppUserDef
       case "money": return renderFinancialHub("overview");
       case "loans": return renderFinancialHub("loans");
       case "reports": return <FinanceReportView data={financial.data} expenses={expensesState.expenses} />;
-      case "settings": return <SettingsView data={financial.data} expenses={expensesState.expenses} syncPendingCount={combinedPendingCount} syncDiagnostics={{ expenses: { state: expensesState.syncState, message: expensesState.syncMessage, pendingCount: expensesState.pendingCount }, financial: { state: financial.syncState, message: financial.syncMessage, pendingCount: financial.pendingCount, blockedCount: financial.blockedCount } }} financialPendingOperations={financial.pendingOperations} canDiscardFinancialChanges={financial.canDiscardPendingChanges} canDiscardExpenseChanges={expensesState.canDiscardPendingChanges} onRetrySync={retryCombinedSync} onDiscardExpenseChanges={expensesState.discardPendingChanges} onDiscardFinancialChanges={financial.discardPendingChanges} onUpdateSettings={actions.updateSettings} onRecordBackup={(timestamp) => financial.commitUpdates({ lastBackupAt: timestamp })} canInstall={canInstall} onInstall={handleInstall} onLogout={onLogout} />;
+      case "settings": return <SettingsView data={financial.data} expenses={expensesState.expenses} syncPendingCount={combinedPendingCount} syncDiagnostics={{ expenses: { state: expensesState.syncState, message: expensesState.syncMessage, pendingCount: expensesState.pendingCount }, financial: { state: financial.syncState, message: financial.syncMessage, pendingCount: financial.pendingCount, blockedCount: financial.blockedCount } }} financialPendingOperations={financial.pendingOperations} canDiscardFinancialChanges={financial.canDiscardPendingChanges} canDiscardExpenseChanges={expensesState.canDiscardPendingChanges} onRetrySync={retryCombinedSync} onDiscardExpenseChanges={expensesState.discardPendingChanges} onDiscardFinancialChanges={financial.discardPendingChanges} onResetFinancialDevice={financial.resetLocalDevice} onCompactSharedHistory={financial.compactSharedHistory} financialReady={financial.ready} financialWritable={financial.writable} financialBusy={financial.busy} onUpdateSettings={actions.updateSettings} onRecordBackup={(timestamp) => financial.commitUpdates({ lastBackupAt: timestamp })} canInstall={canInstall} onInstall={handleInstall} onLogout={onLogout} />;
       default: return <MoreView onNavigate={setView} />;
     }
   };
@@ -276,6 +277,7 @@ function AuthenticatedApp({ user, onLogout, offlineSession }: { user: AppUserDef
         <SyncStatus state={combinedState} message={combinedMessage} pendingCount={combinedPendingCount} onRetry={retryCombinedSync} />
       </header>
       <main className="app-content">
+        {!financial.ready && view !== "settings" ? <section className="finance-page"><p role="status">Los datos financieros aún no están disponibles. {financial.syncMessage}</p><button className="button button-secondary" onClick={() => setView("settings")}>Configuración y recuperación</button></section> : <>
         {["dashboard","money","loans","cards","savings"].includes(view) && <BalanceIssuePanel data={financial.data} actor={user.uid} onCommit={financial.commitUpdates} />}
         {view === "dashboard" && <button className="button button-secondary" onClick={()=>setView("closings")}>Revisar y cerrar quincena</button>}
         <div hidden={view !== "review"}><ReviewView data={financial.data} expenses={expensesState.expenses} activeCardName={activeCard?.name} transferFeeRatePercent={financial.data.settings.transferFeeRatePercent} onEdit={handleEditExpense} onDelete={handleDeleteExpense} onRestore={handleRestoreExpense} onClassifyHistorical={actions.classifyHistoricalPayment} onNotice={showNotice} onOpenMovement={target=>{
@@ -287,6 +289,7 @@ function AuthenticatedApp({ user, onLogout, offlineSession }: { user: AppUserDef
         {movementTarget && <MovementEditor key={`${movementTarget.source}:${movementTarget.sourceId}`} data={financial.data} user={user} target={movementTarget} onCommit={financial.commitUpdates} onClose={()=>{
           setMovementTarget(null);if(returnToReview.current){setView("review");returnToReview.current=false;requestAnimationFrame(()=>window.scrollTo(0,reviewScroll.current));}
         }} />}
+        </>}
       </main>
       <nav className="bottom-nav expanded-nav" aria-label="Navegación principal">
         <button type="button" className={view === "capture" ? "active" : ""} onClick={() => setView("capture")}><span className="nav-icon" aria-hidden="true">＋</span><span>Registrar</span></button>
@@ -313,7 +316,9 @@ function StartupSplash({ canContinueOffline, userName, onContinueOffline }: { ca
 
 export default function App() {
   const { user, status, error, offlineCandidate, offlineSession, continueOffline, login, logout } = useAuth();
-  const canContinueOffline = Boolean(offlineCandidate && hasLocalFinancialState());
+  const [cached, setCached] = useState(false);
+  useEffect(() => { let active = true; void hasFinancialCache().then(value => { if (active) setCached(value); }); return () => { active = false; }; }, [offlineCandidate?.uid]);
+  const canContinueOffline = Boolean(offlineCandidate && cached);
   if (status === "loading" || ((!navigator.onLine || offlineSession) && !user && canContinueOffline)) {
     return <StartupSplash canContinueOffline={canContinueOffline} userName={offlineCandidate?.name} onContinueOffline={() => { void continueOffline(); }} />;
   }

@@ -5,6 +5,7 @@ import { getSavingsTransactionEffect } from "./financialCalculations";
 import { moneyAccountLabel } from "./moneyLedger";
 import { applyFinancialUpdates } from "./financialState";
 import { createId } from "./id";
+import { compactFingerprint, digestClosingSnapshot } from "./closingDigest";
 
 export const reviewMeta = (actor: string, existing?: RecordMetadata): RecordMetadata => {
   const now = new Date().toISOString();
@@ -61,11 +62,11 @@ const closingFingerprintVersioned = (data: FinancialData, cutoff: string, versio
 
 /** Current fingerprint. Version 2 dates pending income by expectedDate so future projections do not invalidate old closings. */
 export function closingFingerprint(data: FinancialData, cutoff: string): string {
-  return closingFingerprintVersioned(data, cutoff, 2);
+  return digestClosingSnapshot(closingFingerprintVersioned(data, cutoff, 2));
 }
 
 export const closingNeedsReview = (data: FinancialData, c: CycleClosing): boolean =>
-  c.fingerprint !== closingFingerprintVersioned(data, c.cutoff, c.fingerprintVersion || 1);
+  compactFingerprint(c.fingerprint) !== digestClosingSnapshot(closingFingerprintVersioned(data, c.cutoff, c.fingerprintVersion || 1));
 
 export function buildClosing(data: FinancialData, month: string, quincena: 1|2, reports: Record<string, number | undefined>, notes: string, actor: string): CycleClosing {
   const cutoff = getQuincenaRange(month, quincena).endDateKey;

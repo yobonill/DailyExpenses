@@ -4,6 +4,7 @@ import type {
   FinancialPendingOperation,
   LocalFinancialState,
 } from "../models/finance";
+import { compactClosing } from "./closingDigest";
 import { migrateChangeAudit } from "./changeAudit";
 
 export const FINANCIAL_ROOT_PATH = "dailyExpensesBudget/v1";
@@ -87,7 +88,7 @@ export const normalizeFinancialData = (value: unknown): FinancialData => {
     loanTransactions: asRecord(raw.loanTransactions),
     savingsAccountReconciliations: asRecord(raw.savingsAccountReconciliations),
     balanceIssues: asRecord(raw.balanceIssues),
-    cycleClosings: asRecord(raw.cycleClosings),
+    cycleClosings: Object.fromEntries(Object.entries(asRecord<FinancialData["cycleClosings"][string]>(raw.cycleClosings)).map(([id, row]) => [id, compactClosing(row)])),
     changeAudits: normalizeChangeAudits(raw.changeAudits),
     managedExpenses: asRecord(raw.managedExpenses),
     reviewControl: raw.reviewControl,
@@ -142,8 +143,8 @@ export const migratePendingFinancialOperation = (operation: FinancialPendingOper
   }
   let changed = false;
   const updates = Object.fromEntries(Object.entries(operation.updates || {}).map(([path, value]) => {
-    if (!path.startsWith("changeAudits/")) return [path, value];
-    const migrated = migrateChangeAudit(value);
+    if (!path.startsWith("changeAudits/") && !path.startsWith("cycleClosings/")) return [path, value];
+    const migrated = path.startsWith("cycleClosings/") ? compactClosing(value) : migrateChangeAudit(value);
     if (JSON.stringify(migrated) !== JSON.stringify(value)) changed = true;
     return [path, migrated];
   }));
@@ -155,17 +156,6 @@ export const migrateLocalFinancialState = (state: LocalFinancialState): LocalFin
   pendingOperations: state.pendingOperations.map(migratePendingFinancialOperation),
 });
 
-export const hasLocalFinancialState = (): boolean => {
-  try {
-    const raw = localStorage.getItem(FINANCIAL_STATE_KEY);
-    if (!raw) return false;
-    const parsed = JSON.parse(raw) as Partial<LocalFinancialState>;
-    return Boolean(parsed.data && typeof parsed.data === "object");
-  } catch {
-    return false;
-  }
-};
-
 export const readLocalFinancialState = (): LocalFinancialState => {
   try {
     const raw = localStorage.getItem(FINANCIAL_STATE_KEY);
@@ -175,18 +165,9 @@ export const readLocalFinancialState = (): LocalFinancialState => {
       data: normalizeFinancialData(parsed.data),
       pendingOperations: Array.isArray(parsed.pendingOperations) ? parsed.pendingOperations : [],
     });
-    const serialized = JSON.stringify(migrated);
-    if (serialized !== raw) localStorage.setItem(FINANCIAL_STATE_KEY, serialized);
     return migrated;
   } catch {
     return emptyLocalState();
   }
 };
 
-export const storeLocalFinancialState = (state: LocalFinancialState): void => {
-  localStorage.setItem(FINANCIAL_STATE_KEY, JSON.stringify(state));
-};
-
-export const clearLocalFinancialState = (): void => {
-  localStorage.removeItem(FINANCIAL_STATE_KEY);
-};
