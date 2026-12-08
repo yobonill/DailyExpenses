@@ -4,7 +4,7 @@ import type { FinancialData, RecordMetadata } from "../models/finance";
 import { applyFinancialUpdates } from "./financialState";
 import { balancesAt, closingFingerprint, closingNeedsReview, createBalanceIssues, reviewMeta, touchedClosedCycles, validatePastDate } from "./financialReview";
 import { toLocalDateKey } from "./date";
-import { isFinanciallyConsistent } from "./financialIntegrity";
+import { findFinancialIntegrityIssue } from "./financialIntegrity";
 import { formatCurrency } from "./money";
 import { createId } from "./id";
 import { auditEntriesFromUpdates, isAuditedFinancialPath } from "./changeAudit";
@@ -102,7 +102,8 @@ export function prepareReviewedUpdates(data: FinancialData, requested: Record<st
     });
     if (!prompts.confirm(`Efectos de la corrección:\n${changes.join("\n") || "Sin cambio en los balances actuales."}\nSe conservará la versión anterior. ¿Confirmar?`)) throw new Error("Operación cancelada.");
   }
-  if (!isFinanciallyConsistent(candidate)) throw new Error("La operación dejaría vínculos, ahorros o deudas inconsistentes. Revisa los movimientos dependientes antes de continuar.");
+  const integrityIssue = findFinancialIntegrityIssue(candidate);
+  if (integrityIssue) throw new Error(`${integrityIssue.message} (${integrityIssue.paths.join(", ")})`);
   const id = createId();
   for (const path of Object.keys(updates)) {
     if (!(path in before)) {

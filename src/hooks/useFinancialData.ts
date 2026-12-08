@@ -13,11 +13,13 @@ import {
 } from "../lib/financialState";
 import type {
   FinancialData,
+  FinancialConflictDiagnostic,
   FinancialPendingOperation,
   LocalFinancialState,
   UseFinancialDataResult,
 } from "../models/finance";
-import { isFinanciallyConsistent, reconcileVersionedUpdates } from "../lib/financialIntegrity";
+import { reconcileVersionedUpdates } from "../lib/financialIntegrity";
+import { diagnosePendingOperation } from "../lib/pendingDiagnostics";
 import { getAuthenticatedFirebaseServices } from "../services/firebase";
 import { appendSyncLog } from "../lib/syncLog";
 import { prepareReviewedUpdates } from "../lib/reviewedUpdates";
@@ -143,7 +145,7 @@ export const useFinancialData = (user: AppUserDefinition, { offlineOnly = false 
     } else report("saving", "Cambios pendientes de sincronizar…");
   }, [offlineOnly, report]);
 
-  const syncQueue = useCallback(async (forceBlocked = false) => {
+  const syncQueue = useCallback(async (forceBlocked = false, onlyId?: string) => {
     if (busyRef.current || !initializedRef.current || !healthyRef.current || offlineOnly || !connectedRef.current || !remoteRef.current || !navigator.onLine) return;
     if (!localRef.current.pendingOperations.length || (localRef.current.pendingOperations[0].status === "blocked" && !forceBlocked)) { showStatus(); return; }
     busyRef.current = true; setBusy(true);
@@ -151,8 +153,9 @@ export const useFinancialData = (user: AppUserDefinition, { offlineOnly = false 
     try {
       while (generation.current === session && connectedRef.current && navigator.onLine && healthyRef.current) {
         const op = localRef.current.pendingOperations[0];
-        if (!op || (op.status === "blocked" && !forceBlocked)) break;
+        if (!op || (onlyId && op.id !== onlyId) || (op.status === "blocked" && !forceBlocked)) break;
         report("saving", "Sincronizando datos financieros…");
+        let diagnostic: FinancialConflictDiagnostic | undefined;
         try {
           const { database } = getAuthenticatedFirebaseServices();
           const root = ref(database, FINANCIAL_ROOT_PATH);
@@ -163,14 +166,20 @@ export const useFinancialData = (user: AppUserDefinition, { offlineOnly = false 
             confirmed = normalizeFinancialData(op.replaceRoot);
           } else {
             const result = await runTransaction(root, currentValue => {
-              if (!currentValue || currentValue.schemaVersion !== 1) return undefined;
+              diagnostic = undefined;
+              if (!currentValue || currentValue.schemaVersion !== 1) {
+                diagnostic = { code: "missing-root", message: "Firebase no devolvió una base válida durante la transacción. No se confirmó el cambio.", paths: [] };
+                return undefined;
+              }
               const current = normalizeFinancialData(currentValue);
-              const reconciled = reconcileVersionedUpdates(current, toFirebaseCompatibleValue(op.updates));
-              if (reconciled.conflict) return undefined;
-              const candidate = applyFinancialUpdates(current, reconciled.updates);
-              return isFinanciallyConsistent(candidate) ? toFirebaseCompatibleValue(candidate) : undefined;
+              const requested = { ...op, updates: toFirebaseCompatibleValue(op.updates) };
+              diagnostic = diagnosePendingOperation(current, requested) ?? undefined;
+              if (diagnostic) return undefined;
+              const reconciled = reconcileVersionedUpdates(current, requested.updates);
+              if (reconciled.conflict) { diagnostic = reconciled.diagnostic; return undefined; }
+              return toFirebaseCompatibleValue(applyFinancialUpdates(current, reconciled.updates));
             }, { applyLocally: false });
-            if (!result.committed) throw new Error("El cambio entra en conflicto con Firebase o dejaría datos inconsistentes. Descártalo o revisa el movimiento.");
+            if (!result.committed) throw new Error(diagnostic?.message || "Firebase no confirmó la transacción. Revisa los detalles antes de reintentar.");
             confirmed = normalizeFinancialData(result.snapshot.val());
           }
           if (generation.current !== session) break;
@@ -190,7 +199,7 @@ export const useFinancialData = (user: AppUserDefinition, { offlineOnly = false 
             await exclusive(async () => {
               const current = localRef.current;
               const pendingOperations = current.pendingOperations.map(item => item.id === op.id
-                ? { ...item, status: "blocked" as const, blockedAt: new Date().toISOString(), lastError: details } : item);
+                ? { ...item, status: "blocked" as const, blockedAt: new Date().toISOString(), lastError: details, diagnostic } : item);
               await persistAndPublish({ data: remoteRef.current ? applyPendingFinancialOperations(remoteRef.current, visibleOperations(pendingOperations)) : current.data, pendingOperations });
             });
           } catch { /* storageError already surfaced */ }
@@ -208,6 +217,37 @@ export const useFinancialData = (user: AppUserDefinition, { offlineOnly = false 
     if (localRef.current.pendingOperations[0]?.status === "blocked" && !window.confirm("Este cambio estaba bloqueado. ¿Intentar enviarlo a Firebase? Si no quieres conservarlo, usa Descartar pendientes de Presupuesto.")) return;
     await syncQueue(true);
   }, [syncQueue]);
+
+  const retryPendingOperation = useCallback(async (id: string) => {
+    const head = localRef.current.pendingOperations[0];
+    if (head?.id !== id) throw new Error("Resuelve primero los cambios anteriores de la cola.");
+    if (head.replaceRoot) throw new Error("Un reemplazo completo requiere el flujo de recuperación original.");
+    if (busyRef.current || !initializedRef.current || !healthyRef.current || offlineOnly || !connectedRef.current || !remoteRef.current || !navigator.onLine) throw new Error("Conecta Firebase y espera a que termine la sincronización.");
+    await syncQueue(true, id);
+    if (localRef.current.pendingOperations.some(item => item.id === id)) throw new Error("El cambio sigue pendiente. Revisa el motivo actualizado.");
+  }, [offlineOnly, syncQueue]);
+
+  // The global reviewControl version links queued operations in order. Never
+  // discard an earlier entry while retaining later entries built on top of it.
+  const discardPendingOperation = useCallback(async (id: string) => {
+    if (busyRef.current || !initializedRef.current || !healthyRef.current || offlineOnly || !connectedRef.current || !remoteRef.current || !navigator.onLine) throw new Error("Conecta Firebase y espera a que termine la sincronización.");
+    busyRef.current = true; maintenanceRef.current = true; setBusy(true);
+    try {
+      await exclusive(async () => {
+        const current = localRef.current;
+        if (current.pendingOperations.at(-1)?.id !== id) throw new Error("Hay cambios posteriores que pueden depender de este. Descártalos primero o utiliza el descarte de toda la cola.");
+        const { database } = getAuthenticatedFirebaseServices();
+        const snapshot = await get(ref(database, FINANCIAL_ROOT_PATH));
+        if (!connectedRef.current || !snapshot.exists() || snapshot.val()?.schemaVersion !== 1) throw new Error("No se pudo confirmar Firebase. No se descartó nada.");
+        const confirmed = normalizeFinancialData(snapshot.val());
+        const pendingOperations = current.pendingOperations.filter(item => item.id !== id);
+        remoteRef.current = confirmed;
+        await persistAndPublish({ data: applyPendingFinancialOperations(confirmed, visibleOperations(pendingOperations)), pendingOperations });
+        showStatus();
+        appendSyncLog("Presupuesto", "info", "Cambio individual descartado únicamente de la cola local.");
+      });
+    } finally { busyRef.current = false; maintenanceRef.current = false; setBusy(false); }
+  }, [exclusive, offlineOnly, persistAndPublish, showStatus]);
 
   // One destructive LOCAL action, no Firebase writes. Require a confirmed online
   // snapshot and stop the queue before reading it. No in-flight write can be undone.
@@ -343,7 +383,7 @@ export const useFinancialData = (user: AppUserDefinition, { offlineOnly = false 
   }, [offlineOnly, syncQueue]);
 
   return { data: state.data, ready, writable, busy, syncState, syncMessage,
-    pendingOperations: state.pendingOperations, pendingCount: state.pendingOperations.length,
+    pendingOperations: state.pendingOperations, confirmedData: remoteRef.current, retryPendingOperation, discardPendingOperation, pendingCount: state.pendingOperations.length,
     blockedCount: state.pendingOperations.filter(item => item.status === "blocked").length,
     canDiscardPendingChanges, commitUpdates, replaceData, retrySync,
     discardPendingChanges: resetLocalDevice, resetLocalDevice, compactSharedHistory };

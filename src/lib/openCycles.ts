@@ -27,10 +27,13 @@ export function assertOpenHistoryUpdates(data: FinancialData, updates: Record<st
       if (!row) continue;
       if (group === "incomeOccurrences" && row.status !== "received") continue;
       const date = row.transactionDate || row.occurredDate || row.reportingExactDate || row.paidDate || row.receivedDate;
-      if (date) assertHistoryDateOpen(data, String(date));
+      if (date && isHistoryDateLocked(data, String(date))) throw Object.assign(new Error(`No se puede modificar un ciclo cerrado (${date}). Selecciona una fecha de un ciclo abierto.`), { path });
       if (group === "payments" && row.historical) {
         const occurrence = row.sourceType === "monthly" ? data.monthlyOccurrences[String(row.sourceId)] : data.nonMonthlyOccurrences[String(row.sourceId)];
-        if (occurrence && "financialMonth" in occurrence) assertHistoryDateOpen(data, getQuincenaRange(occurrence.financialMonth, occurrence.quincena).startDateKey);
+        if (occurrence && "financialMonth" in occurrence) {
+          const start = getQuincenaRange(occurrence.financialMonth, occurrence.quincena).startDateKey;
+          if (isHistoryDateLocked(data, start)) throw Object.assign(new Error(`No se puede modificar un ciclo cerrado (${start}).`), { path });
+        }
       }
     }
   }

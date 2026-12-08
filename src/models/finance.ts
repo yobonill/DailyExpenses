@@ -465,6 +465,14 @@ export interface FinancialData {
   lastBackupAt?: string;
 }
 
+export interface FinancialConflictDiagnostic {
+  code: string;
+  message: string;
+  paths: string[];
+  values?: Record<string, string | number | boolean>;
+  existedBefore?: boolean;
+}
+
 export interface FinancialPendingOperation {
   id: string;
   createdAt: string;
@@ -473,6 +481,7 @@ export interface FinancialPendingOperation {
   status?: "pending" | "blocked";
   blockedAt?: string;
   lastError?: string;
+  diagnostic?: FinancialConflictDiagnostic;
 }
 
 export interface LocalFinancialState {
@@ -490,6 +499,9 @@ export interface UseFinancialDataResult {
   pendingCount: number;
   blockedCount: number;
   pendingOperations: FinancialPendingOperation[];
+  confirmedData: FinancialData | null;
+  retryPendingOperation: (id: string) => Promise<void>;
+  discardPendingOperation: (id: string) => Promise<void>;
   canDiscardPendingChanges: boolean;
   commitUpdates: (updates: Record<string, unknown>) => Promise<void>;
   replaceData: (data: FinancialData) => Promise<void>;

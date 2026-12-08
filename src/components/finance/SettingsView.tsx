@@ -4,6 +4,7 @@ import type { AppSettings, FinancialData, FinancialPendingOperation } from "../.
 import { formatShortDate } from "../../lib/date";
 import { createBackup, downloadBackup, restoreBackupAtomically, validateBackupText, type BackupPreview } from "../../services/backup";
 import { Modal, PageHeading } from "./Shared";
+import { PendingFinancialChanges } from "./PendingFinancialChanges";
 import { useSyncLog } from "../../hooks/useSyncLog";
 
 interface SyncDiagnosticChannel {
@@ -32,6 +33,9 @@ export function SettingsView({
   syncPendingCount,
   syncDiagnostics,
   financialPendingOperations,
+  confirmedFinancialData,
+  onRetryFinancialOperation,
+  onDiscardFinancialOperation,
   canDiscardFinancialChanges,
   canDiscardExpenseChanges,
   onRetrySync,
@@ -53,6 +57,9 @@ export function SettingsView({
   syncPendingCount: number;
   syncDiagnostics: { expenses: SyncDiagnosticChannel; financial: SyncDiagnosticChannel };
   financialPendingOperations: FinancialPendingOperation[];
+  confirmedFinancialData: FinancialData | null;
+  onRetryFinancialOperation: (id: string) => Promise<void>;
+  onDiscardFinancialOperation: (id: string) => Promise<void>;
   canDiscardFinancialChanges: boolean;
   canDiscardExpenseChanges: boolean;
   onRetrySync: () => Promise<void>;
@@ -206,7 +213,7 @@ export function SettingsView({
         <article><div><strong>Presupuesto y movimientos actuales</strong><span className={`status-chip ${syncDiagnostics.financial.state === "error" || syncDiagnostics.financial.state === "offline" ? "status-danger" : syncDiagnostics.financial.state === "synced" ? "status-success" : "status-warning"}`}>{syncStateLabel(syncDiagnostics.financial.state)}</span></div><p>{syncDiagnostics.financial.message}</p><small>Pendientes: {syncDiagnostics.financial.pendingCount}{syncDiagnostics.financial.blockedCount ? ` · bloqueados: ${syncDiagnostics.financial.blockedCount}` : ""}</small></article>
       </div>
 
-      {financialPendingOperations.length > 0 && <div className="pending-operation-list"><h3>Cambios financieros pendientes</h3>{financialPendingOperations.map((operation, index) => <article key={operation.id} className={operation.status === "blocked" ? "pending-operation blocked" : "pending-operation"}><div><strong>Cambio {index + 1}</strong><span>{operation.status === "blocked" ? "Bloqueado" : "Pendiente"}</span></div><small>{formatLogTimestamp(operation.createdAt)}</small>{operation.status === "blocked" && operation.lastError && <p>{operation.lastError}</p>}</article>)}</div>}
+      <PendingFinancialChanges operations={financialPendingOperations} confirmed={confirmedFinancialData} connected={canDiscardFinancialChanges} busy={retryingSync || recovering || financialBusy} onRetry={onRetryFinancialOperation} onDiscard={onDiscardFinancialOperation} />
 
       {syncDiagnostics.financial.pendingCount > 0 && <div className="settings-actions"><button className="button button-quiet danger-text" type="button" disabled={retryingSync || recovering || financialBusy || !canDiscardFinancialChanges} onClick={discardFinancialChanges}>Descartar pendientes de Presupuesto</button><small>{canDiscardFinancialChanges ? "Vuelve al último estado confirmado por Firebase en este dispositivo." : "Disponible después de cargar al menos una copia confirmada desde Firebase en esta sesión."}</small></div>}
       {syncDiagnostics.expenses.pendingCount > 0 && <div className="settings-actions"><button className="button button-quiet danger-text" type="button" disabled={retryingSync || syncDiagnostics.expenses.state === "saving" || !canDiscardExpenseChanges} onClick={discardExpenseChanges}>Descartar cola heredada de Gastos diarios</button><small>{canDiscardExpenseChanges ? "Solo afecta la cola antigua de compatibilidad; no borra Presupuesto ni movimientos financieros actuales." : "Disponible después de cargar la copia compartida de Gastos heredados desde Firebase."}</small></div>}
@@ -224,7 +231,7 @@ export function SettingsView({
 
     <section className="settings-card">
       <h2>Aplicación</h2>
-      <dl className="settings-details"><div><dt>Versión</dt><dd>2.8.1</dd></div><div><dt>Esquema de datos</dt><dd>1</dd></div>{data.settings.trackingStartDate && <div><dt>Seguimiento exacto desde</dt><dd>{formatShortDate(data.settings.trackingStartDate)}</dd></div>}{Object.values(data.savingsAccountReconciliations).some((item) => item.status === "completed") && <div><dt>Cuentas y ahorros</dt><dd>Unificados</dd></div>}<div><dt>Cambios por sincronizar</dt><dd>{syncPendingCount}</dd></div><div><dt>Desarrollo</dt><dd>Puerto 42871</dd></div><div><dt>Vista previa</dt><dd>Puerto 42872</dd></div></dl>
+      <dl className="settings-details"><div><dt>Versión</dt><dd>2.8.2</dd></div><div><dt>Esquema de datos</dt><dd>1</dd></div>{data.settings.trackingStartDate && <div><dt>Seguimiento exacto desde</dt><dd>{formatShortDate(data.settings.trackingStartDate)}</dd></div>}{Object.values(data.savingsAccountReconciliations).some((item) => item.status === "completed") && <div><dt>Cuentas y ahorros</dt><dd>Unificados</dd></div>}<div><dt>Cambios por sincronizar</dt><dd>{syncPendingCount}</dd></div><div><dt>Desarrollo</dt><dd>Puerto 42871</dd></div><div><dt>Vista previa</dt><dd>Puerto 42872</dd></div></dl>
       <div className="settings-actions">{canInstall && <button className="button button-secondary" type="button" onClick={() => void onInstall()}>Instalar aplicación</button>}<button className="button button-quiet danger-text" type="button" onClick={() => { if (window.confirm("¿Cerrar la sesión guardada en este dispositivo?")) void onLogout(); }}>Cerrar sesión</button></div>
     </section>
 

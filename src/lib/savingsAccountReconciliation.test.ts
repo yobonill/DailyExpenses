@@ -110,6 +110,6 @@ describe("savings account reconciliation", () => {
     const current = applyFinancialUpdates(data, buildSavingsAccountReconciliationUpdates(data, firstInput, "user-a"));
     const queuedFromSecondDevice = buildSavingsAccountReconciliationUpdates(data, competingInput, "user-b");
     const reconciled = reconcileVersionedUpdates(current, queuedFromSecondDevice);
-    expect(reconciled).toEqual({ updates: {}, conflict: true });
+    expect(reconciled).toMatchObject({ updates: {}, conflict: true, diagnostic: { code: "duplicate-reconciliation" } });
   });
 });
