@@ -56,7 +56,8 @@ export function previewClosingReconciliation(data: FinancialData, closing: Cycle
       errors.push(`${balance.name} ya no coincide con el cálculo guardado en el cierre. Revisa el historial antes de reconciliar.`);
       continue;
     }
-    if (balance.kind === "account" && balance.reportedMinor < balance.reservedMinor) {
+    if (balance.kind === "account" && balance.reportedMinor < balance.reservedMinor
+      && (balance.reservedMinor > 0 || !data.moneyAccounts[balance.id]?.bankId)) {
       errors.push(`${balance.name}: el saldo real es menor que el dinero apartado. Revisa primero los ahorros vinculados.`);
       continue;
     }
@@ -149,7 +150,7 @@ export function buildClosingReconciliationUpdates(
     ...closing,
     status: incomplete ? "incomplete" : unresolvedIssues ? "differences" : "reconciled",
     fingerprint: closingFingerprint(candidate, closing.cutoff),
-    fingerprintVersion: 2,
+    fingerprintVersion: 3,
     reconciledAt: nowIso,
     reconciledBy: actor,
     ...(transactionIds.length ? { reconciliationTransactionIds: transactionIds } : {}),

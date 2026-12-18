@@ -429,8 +429,8 @@ export function CreditCardsView({
               <article className="credit-card-panel" id={`card-${card.id}`} key={card.id}>
                 <header><div><span>{(card.bankId && data.banks[card.bankId]?.name) || card.bank || "Tarjeta"}{card.lastFour ? ` · •••• ${card.lastFour}` : ""}</span><h2>{card.name}</h2></div><StatusChip status={card.active ? "paid" : "cancelled"} label={card.active ? "Activa" : "Inactiva"} /></header>
                 <div className="card-balance-grid">
-                  <div><span>Balance DOP</span><strong><CardBalance amount={dopDebt} currency="DOP" /></strong>{dopCovered > 0 && <small>{formatCurrency(dopCovered, "DOP")} cubierto por ahorros</small>}</div>
-                  <div><span>Balance USD</span><strong><CardBalance amount={usdDebt} currency="USD" /></strong>{usdCovered > 0 && <small>{formatCurrency(usdCovered, "USD")} cubierto por ahorros</small>}</div>
+                  <div><span>Balance DOP</span><strong><CardBalance amount={dopDebt} limit={card?.creditLimitDopMinor} currency="DOP" /></strong>{dopCovered > 0 && <small>{formatCurrency(dopCovered, "DOP")} cubierto por ahorros</small>}</div>
+                  <div><span>Balance USD</span><strong><CardBalance amount={usdDebt} limit={card?.creditLimitUsdMinor} currency="USD" /></strong>{usdCovered > 0 && <small>{formatCurrency(usdCovered, "USD")} cubierto por ahorros</small>}</div>
                 </div>
                 <div className="card-dates"><span>Corte: día {card.cutDay}</span><span>Pago: día {card.dueDay}</span></div>
                 {cardStatements.map((statement) => {

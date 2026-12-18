@@ -118,9 +118,10 @@ export const findFinancialIntegrityIssue = (candidate: FinancialData): Financial
       || !["DOP", "USD"].includes(account.currency)
       || ((isCash || isLegacy) && account.currency !== "DOP")
       || account.openingBalanceMinor < 0) return issue("account-invalid", "Cuenta con identificador, tipo, banco, moneda o saldo inicial inválido.", [`moneyAccounts/${accountId}`]);
-    if (getMoneyAccountBalance(candidate, account.id) < 0 && !Object.values(candidate.balanceIssues).some(i => i.accountId === account.id)) return issue("account-negative", "El saldo de la cuenta sería negativo sin una incidencia registrada.", [`moneyAccounts/${accountId}`], { currency: account.currency, balanceMinor: getMoneyAccountBalance(candidate, account.id) });
+    if ((isCash || isLegacy) && getMoneyAccountBalance(candidate, account.id) < 0 && !Object.values(candidate.balanceIssues).some(i => i.accountId === account.id)) return issue("account-negative", "El saldo de la cuenta sería negativo sin una incidencia registrada.", [`moneyAccounts/${accountId}`], { currency: account.currency, balanceMinor: getMoneyAccountBalance(candidate, account.id) });
     if (hasUnifiedSavingsAccounts(candidate)
       && account.id !== LEGACY_BANK_ACCOUNT_ID
+      && getAccountReservedSavings(candidate, account.id) > 0
       && getAccountReservedSavings(candidate, account.id) > getMoneyAccountBalance(candidate, account.id)
       && !Object.values(candidate.balanceIssues).some(i => i.accountId === account.id)) return issue("account-reserved", "Los ahorros reservados exceden el saldo de la cuenta sin incidencia registrada.", [`moneyAccounts/${accountId}`], { currency: account.currency, balanceMinor: getMoneyAccountBalance(candidate, account.id), reservedMinor: getAccountReservedSavings(candidate, account.id) });
   }

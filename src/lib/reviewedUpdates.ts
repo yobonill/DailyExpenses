@@ -1,3 +1,4 @@
+import type { BalanceIssue } from "../models/review";
 import { isResolutionOnlyPatch } from "./obligationResolutionMetadata";
 import { assertOpenHistoryUpdates } from "./openCycles";
 import type { FinancialData, RecordMetadata } from "../models/finance";
@@ -50,11 +51,15 @@ export function prepareReviewedUpdates(data: FinancialData, requested: Record<st
     }
   }
   assertOpenHistoryUpdates(data, updates);
-  const issues = createBalanceIssues(data, updates, actor);
-  if (issues.length) {
-    const message = issues.map(i => `${i.description}: disponible anterior ${formatCurrency(i.beforeMinor, i.currency)}; después ${formatCurrency(i.afterMinor, i.currency)} (${i.date}).`).join("\n");
+  const warnings: BalanceIssue[] = [];
+  const issues = createBalanceIssues(data, updates, actor, warnings);
+  if (issues.length || warnings.length) {
+    const message = [...warnings, ...issues].map(i => `${i.cardId ? candidate.creditCards[i.cardId]?.name : candidate.moneyAccounts[i.accountId || ""]?.name} · ${i.description}: disponible anterior ${formatCurrency(i.beforeMinor, i.currency)}; después ${formatCurrency(i.afterMinor, i.currency)} (${i.date}).`).join("\n");
     prompts.warn(`Saldo insuficiente o límite excedido.\n${message}`);
-    if (!prompts.confirm(`${message}\n¿Registrar de todos modos? Se creará una incidencia pendiente de revisión. El dinero apartado no se liberará automáticamente.`)) throw new Error("Operación cancelada. No se guardó ningún cambio.");
+    const effect = issues.length
+      ? "Se registrarán incidencias solo por faltantes de efectivo o dinero apartado. Los ahorros se conservarán."
+      : "El exceso quedará reflejado en el saldo sin crear una incidencia.";
+    if (!prompts.confirm(`${message}\n${effect} ¿Registrar de todos modos?`)) throw new Error("Operación cancelada. No se guardó ningún cambio.");
     for (const issue of issues) updates[`balanceIssues/${issue.id}`] = issue;
   }
   candidate = applyFinancialUpdates(data, updates);
@@ -70,7 +75,7 @@ export function prepareReviewedUpdates(data: FinancialData, requested: Record<st
     for (const closing of touchedClosedCycles(data,candidate)) {
       // Never hide an already stale closing or rewrite a reported balance.
       if (closingNeedsReview(data,closing) || JSON.stringify(balancesAt(data,closing.cutoff)) !== JSON.stringify(balancesAt(candidate,closing.cutoff))) continue;
-      updates[`cycleClosings/${closing.id}`] = {...closing, fingerprint: closingFingerprint(candidate,closing.cutoff), fingerprintVersion:2, ...reviewMeta(actor,closing)};
+      updates[`cycleClosings/${closing.id}`] = {...closing, fingerprint: closingFingerprint(candidate,closing.cutoff), fingerprintVersion:3, ...reviewMeta(actor,closing)};
       preservedClosings.add(closing.id);
     }
     candidate = applyFinancialUpdates(data,updates);
@@ -94,12 +99,13 @@ export function prepareReviewedUpdates(data: FinancialData, requested: Record<st
       before[path] = (data[group as keyof FinancialData] as Record<string,unknown> | undefined)?.[key] || null;
     }
   }
-  const audited = resolutionOnly || Object.keys(updates).some(isAuditedFinancialPath);
+  const reviewOnly = Object.keys(updates).length === 1 && Object.keys(updates)[0].startsWith("cycleClosings/");
+  const audited = reviewOnly || resolutionOnly || Object.keys(updates).some(isAuditedFinancialPath);
   if (audited) updates[`changeAudits/${id}`] = {
     id,
     before: auditEntriesFromUpdates(before),
     after: auditEntriesFromUpdates({ ...updates }),
-    description: resolutionOnly ? "Resolución de obligación sin movimiento monetario; cierres válidos conservados" : isEdit ? "Corrección o reversión de movimiento" : "Registro de movimiento",
+    description: reviewOnly ? "Verificación de cierre" : resolutionOnly ? "Resolución de obligación sin movimiento monetario; cierres válidos conservados" : isEdit ? "Corrección o reversión de movimiento" : "Registro de movimiento",
     ...reviewMeta(actor),
   };
   // Serializes operations against the version the user reviewed on this device.

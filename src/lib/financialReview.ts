@@ -4,6 +4,7 @@ import { getMonthKey, getQuincena, getQuincenaRange, toLocalDateKey } from "./da
 import { getSavingsTransactionEffect } from "./financialCalculations";
 import { moneyAccountLabel } from "./moneyLedger";
 import { applyFinancialUpdates } from "./financialState";
+import { formatCurrency, formatLedgerBalance } from "./money";
 import { createId } from "./id";
 import { compactFingerprint, digestClosingSnapshot } from "./closingDigest";
 
@@ -47,6 +48,8 @@ function canonical(value: unknown): string {
 const closingFingerprintVersioned = (data: FinancialData, cutoff: string, version: number): string => {
   const values: Record<string, unknown> = {};
   for (const group of ["moneyAccounts", "creditCards", "savingsFunds", "loans", "moneyTransactions", "cardTransactions", "savingsTransactions", "loanTransactions", "payments", "monthlyOccurrences", "nonMonthlyOccurrences", "incomeOccurrences", "managedExpenses", "balanceIssues"] as const) {
+    // Issue workflow is independent of the ledger. Retain the empty key for compatibility.
+    if (version >= 3 && group === "balanceIssues") { values[group] = []; continue; }
     values[group] = Object.values(data[group]).filter(item => {
       const r = item as unknown as Record<string, unknown>;
       const date = r.transactionDate || r.occurredDate || r.paidDate || r.receivedDate || r.dueDate || (version >= 2 ? r.expectedDate : undefined) || r.date;
@@ -60,13 +63,68 @@ const closingFingerprintVersioned = (data: FinancialData, cutoff: string, versio
   return canonical(values);
 };
 
-/** Current fingerprint. Version 2 dates pending income by expectedDate so future projections do not invalidate old closings. */
+/** Version 3 retains the version 2 date boundary and separates review tasks. */
 export function closingFingerprint(data: FinancialData, cutoff: string): string {
-  return digestClosingSnapshot(closingFingerprintVersioned(data, cutoff, 2));
+  return digestClosingSnapshot(closingFingerprintVersioned(data, cutoff, 3));
 }
 
-export const closingNeedsReview = (data: FinancialData, c: CycleClosing): boolean =>
-  compactFingerprint(c.fingerprint) !== digestClosingSnapshot(closingFingerprintVersioned(data, c.cutoff, c.fingerprintVersion || 1));
+export function closingDifferences(data: FinancialData, c: CycleClosing) {
+  const current = new Map(balancesAt(data, c.cutoff).map(b => [b.key, b]));
+  const differences: string[] = [];
+  for (const b of c.balances) {
+    const now = current.get(b.key);
+    current.delete(b.key);
+    if (!now) { differences.push(`${b.name} · Ya no figura activa`); continue; }
+    if (b.unavailable !== now.unavailable || b.currency !== now.currency) {
+      differences.push(`${b.name} · Cambió la moneda o la disponibilidad al corte`);
+      continue;
+    }
+    const expected = c.reconciledAt ? b.reportedMinor ?? b.calculatedMinor : b.calculatedMinor;
+    if (expected !== now.calculatedMinor) differences.push(
+      `${b.name} · Cierre ${formatLedgerBalance(b, expected)} → actual al corte ${formatLedgerBalance(now, now.calculatedMinor)}`);
+    if (b.reservedMinor !== now.reservedMinor) differences.push(
+      `${b.name} · Apartado ${formatCurrency(b.reservedMinor, b.currency)} → ${formatCurrency(now.reservedMinor, b.currency)}`);
+  }
+  for (const b of current.values()) differences.push(`${b.name} · Nueva cuenta al corte, ${formatLedgerBalance(b, b.calculatedMinor)}`);
+  return differences;
+}
+
+export function closingNeedsReview(data: FinancialData, c: CycleClosing): boolean {
+  const version = c.fingerprintVersion || 1;
+  const saved = compactFingerprint(c.fingerprint);
+  const matches = (snapshot: FinancialData) =>
+    saved === digestClosingSnapshot(closingFingerprintVersioned(snapshot, c.cutoff, version));
+  if (matches(data)) return false;
+  if (version >= 3 || !c.reconciledAt) return true;
+  // Reconstruct only the documented pending -> reviewed transition. Never accept
+  // equal totals alone as proof that the original movements are unchanged.
+  const issues = { ...data.balanceIssues };
+  let restored = false;
+  for (const issue of Object.values(issues)) {
+    if (issue.date > c.cutoff || issue.createdAt > c.reconciledAt || issue.updatedAt < c.reconciledAt
+      || issue.status !== "reviewed" || issue.version !== 2) continue;
+    const { resolution: _resolution, ...original } = issue;
+    issues[issue.id] = { ...original, status: "pending", updatedAt: issue.createdAt, updatedBy: issue.createdBy, version: 1 };
+    restored = true;
+  }
+  return !restored || !matches({ ...data, balanceIssues: issues }) || closingDifferences(data, c).length > 0;
+}
+
+export function closingHasPendingIssues(data: FinancialData, c: CycleClosing) {
+  return Object.values(data.balanceIssues).some(i => i.date <= c.cutoff && i.status === "pending");
+}
+
+export function confirmClosingReview(data: FinancialData, id: string, actor: string) {
+  const c = data.cycleClosings[id];
+  if (!c?.reconciledAt || !closingNeedsReview(data, c) || closingHasPendingIssues(data, c)
+    || c.balances.some(b => b.unavailable || b.reportedMinor === undefined)
+    || closingDifferences(data, c).length || Object.values(data.cycleClosings).some(other =>
+      other.cutoff === c.cutoff && other.revision > c.revision)) {
+    throw new Error("Verifica los saldos, las incidencias y la última revisión antes de confirmar.");
+  }
+  return { [`cycleClosings/${id}`]: { ...c, ...reviewMeta(actor, c), fingerprintVersion: 3,
+    fingerprint: closingFingerprint(data, c.cutoff), status: "reconciled" as const } };
+}
 
 export function buildClosing(data: FinancialData, month: string, quincena: 1|2, reports: Record<string, number | undefined>, notes: string, actor: string): CycleClosing {
   const cutoff = getQuincenaRange(month, quincena).endDateKey;
@@ -83,10 +141,10 @@ export function buildClosing(data: FinancialData, month: string, quincena: 1|2, 
   const revision = Math.max(0, ...Object.values(data.cycleClosings).filter(c => c.financialMonth === month && c.quincena === quincena).map(c => c.revision)) + 1;
   return { id: `${month}_q${quincena}_v${revision}`, financialMonth: month, quincena, cutoff, revision,
     status: incomplete ? "incomplete" : differences ? "differences" : "reconciled", balances,
-    fingerprint: closingFingerprint(data, cutoff), fingerprintVersion: 2, notes: notes.trim(), ...reviewMeta(actor) };
+    fingerprint: closingFingerprint(data, cutoff), fingerprintVersion: 3, notes: notes.trim(), ...reviewMeta(actor) };
 }
 
-export function createBalanceIssues(before: FinancialData, updates: Record<string, unknown>, actor: string): BalanceIssue[] {
+export function createBalanceIssues(before: FinancialData, updates: Record<string, unknown>, actor: string, warnings: BalanceIssue[] = []): BalanceIssue[] {
   const after = applyFinancialUpdates(before, updates);
   const changed = Object.entries(updates).filter(([path, value]) => /^(moneyTransactions|cardTransactions)\//.test(path) && value);
   const issues: BalanceIssue[] = [];
@@ -107,6 +165,7 @@ export function createBalanceIssues(before: FinancialData, updates: Record<strin
     const dates = [...new Set([start, toLocalDateKey(), ...Object.values(after.moneyTransactions).map(t=>t.transactionDate), ...Object.values(after.cardTransactions).map(t=>t.transactionDate), ...Object.values(after.savingsTransactions).map(t=>t.transactionDate)])].filter(d=>d>=start).sort();
     let issueDate = start;
     let worst = 0;
+    let hitsSavings = false;
     for (const date of dates) {
       const entry = balancesAt(after,date).find(x=>x.key===key);
       const prior = balancesAt(before,date).find(x=>x.key===key);
@@ -115,7 +174,14 @@ export function createBalanceIssues(before: FinancialData, updates: Record<strin
       const lim = c ? (r.currency === "USD" ? c.creditLimitUsdMinor : c.creditLimitDopMinor) : undefined;
       const free = entry.kind === "account" ? entry.calculatedMinor-entry.reservedMinor : lim===undefined?0:lim-entry.calculatedMinor;
       const oldFree = prior ? prior.kind === "account" ? prior.calculatedMinor-prior.reservedMinor : lim===undefined?0:lim-prior.calculatedMinor : 0;
-      if (free < worst && free < oldFree) {worst=free;issueDate=date;}
+      if (free >= 0 || free >= oldFree) continue;
+      // A later overdraft must not mask a previous shortfall against reserved savings.
+      const reserved = entry.kind === "account" && entry.reservedMinor > 0;
+      if ((reserved && !hitsSavings) || (reserved === hitsSavings && free < worst)) {
+        hitsSavings = reserved;
+        worst = free;
+        issueDate = date;
+      }
     }
     const b = balancesAt(before, issueDate).find(x => x.key === key);
     const a = balancesAt(after, issueDate).find(x => x.key === key);
@@ -126,7 +192,10 @@ export function createBalanceIssues(before: FinancialData, updates: Record<strin
     const previous = b ? b.kind === "account" ? b.calculatedMinor - b.reservedMinor : limit === undefined ? 0 : limit - b.calculatedMinor : 0;
     if (current >= 0 || current >= previous) continue;
     if (r.type === "transfer") throw new Error("Una transferencia interna no puede dejar el origen sin fondos.");
-    issues.push({ id: createId(), accountId: r.accountId, cardId: r.cardId, currency: r.currency, date: issueDate,
+    const account = r.accountId ? after.moneyAccounts[r.accountId] : undefined;
+    const warnOnly = a.kind === "card" || (account?.kind === "bank" && account.bankId && !hitsSavings);
+    const destination = warnOnly ? warnings : issues;
+    destination.push({ id: createId(), accountId: r.accountId, cardId: r.cardId, currency: r.currency, date: issueDate,
       description: r.description || "Movimiento pendiente de revisar", differenceMinor: -current,
       beforeMinor: previous, afterMinor: current, movementPaths: changed.filter(([,v]) => (v as typeof r).accountId === r.accountId && (v as typeof r).cardId === r.cardId).map(([p]) => p),
       status: "pending", ...reviewMeta(actor) });

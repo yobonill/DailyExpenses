@@ -2,10 +2,10 @@ import { BalanceIssuePanel } from "./BalanceIssuePanel";
 import { useState } from "react";
 import type { FinancialData } from "../models/finance";
 import type { CycleClosing } from "../models/review";
-import { balancesAt, buildClosing, closingNeedsReview, reviewMeta } from "../lib/financialReview";
+import { balancesAt, buildClosing, closingDifferences, closingHasPendingIssues, confirmClosingReview, closingNeedsReview, reviewMeta } from "../lib/financialReview";
 import { formatMonthTitle, getMonthKey, getQuincena, getQuincenaRange, toLocalDateKey } from "../lib/date";
 import { CardBalance } from "./finance/CardBalance";
-import { formatLedgerBalance, formatCurrency, parseMoneyToCents } from "../lib/money";
+import { minorToInput, formatLedgerBalance, formatCurrency, parseMoneyToCents } from "../lib/money";
 import { createId } from "../lib/id";
 import { MoneyField } from "./finance/Shared";
 import { getLoanBalance } from "../lib/loanLedger";
@@ -19,8 +19,10 @@ import {
 
 const statusNames = { reconciled: "Cerrada y conciliada", differences: "Cerrada con diferencias", incomplete: "Cerrada incompleta" };
 
-const closingStatusLabel = (closing: CycleClosing): string => {
-  if (closing.reconciledAt && closing.status === "differences") return "Saldos conciliados · incidencias pendientes";
+const closingStatusLabel = (data: FinancialData, closing: CycleClosing): string => {
+  if (closing.reconciledAt && closing.status !== "incomplete") {
+    return closingHasPendingIssues(data, closing) ? "Saldos conciliados · incidencias pendientes" : statusNames.reconciled;
+  }
   if (closing.reconciledAt && closing.status === "incomplete") return "Cerrada incompleta · saldos confirmados conciliados";
   return statusNames[closing.status];
 };
@@ -44,6 +46,21 @@ export function CycleReviewView({data, actor, synced, syncMessage, pendingCount 
   const cutoff = getQuincenaRange(month,quincena).endDateKey;
   const balances = balancesAt(data,cutoff);
   const closings = Object.values(data.cycleClosings).filter(c=>c.financialMonth===month && c.quincena===quincena).sort((a,b)=>b.revision-a.revision);
+  const latest = closings[0];
+  const stale = latest && closingNeedsReview(data, latest);
+  const differences = stale ? closingDifferences(data, latest) : [];
+  const verify = async () => {
+    if (!synced || busy || !latest) return;
+    setError("");
+    setBusy(true);
+    try {
+      const patch = confirmClosingReview(data, latest.id, actor);
+      if (window.confirm("¿Confirmas que revisaste los cambios al " + cutoff + "? Los saldos coinciden. Se conservarán todos los movimientos y ajustes.")) {
+        await onCommit(patch);
+      }
+    } catch (e) { setError(e instanceof Error ? e.message : "No se pudo verificar el cierre."); }
+    finally { setBusy(false); }
+  };
   const legacyPendingClosings = pendingClosingReconciliations(data);
   const changePeriod = (m:string,q:1|2) => {setMonth(m);setQuincena(q);setReports({});setError("");};
 
@@ -93,7 +110,7 @@ export function CycleReviewView({data, actor, synced, syncMessage, pendingCount 
       const actual=raw?.startsWith("-")?-parsed:parsed;
       const delta=actual-b.calculatedMinor;
       if (!delta) throw new Error("El saldo ya coincide.");
-      if (b.kind==="account" && actual<b.reservedMinor) throw new Error("Primero revisa los ahorros: el saldo real es menor que el dinero apartado.");
+      if (b.kind==="account" && actual<b.reservedMinor && (b.reservedMinor>0 || !data.moneyAccounts[b.id]?.bankId)) throw new Error("Primero revisa los ahorros: el saldo real es menor que el dinero apartado.");
       if (!window.confirm(`${b.name}: calculado ${formatLedgerBalance(b, b.calculatedMinor)} → reportado ${formatLedgerBalance(b, actual)}.\nSe registrará ${formatCurrency(delta,b.currency)} como ajuste manual al ${cutoff}; también afectará los balances posteriores. No contará como ingreso ni gasto. ¿Confirmar?`)) return;
       const id=createId();
       const base={id, currency:b.currency, transactionDate:cutoff,description:`Ajuste manual de conciliación · ${notes.trim()}`,notes:notes.trim(),...reviewMeta(actor)};
@@ -115,14 +132,34 @@ export function CycleReviewView({data, actor, synced, syncMessage, pendingCount 
     <div className="review-filter"><label className="field"><span>Mes financiero</span><input type="month" required value={month} onChange={e=>{if(e.target.value)changePeriod(e.target.value,quincena);}} /></label><label className="field"><span>Quincena</span><select value={quincena} onChange={e=>changePeriod(month,Number(e.target.value) as 1|2)}><option value={1}>Quincena 1</option><option value={2}>Quincena 2</option></select></label></div>
     <p className="form-warning">Reporta los balances al finalizar el {cutoff}, no los de hoy si estás cerrando tarde. En banco: saldo total que incluye tus ahorros. En tarjeta, indica la deuda o marca «Saldo a favor» e ingresa el monto positivo. Comprueba por separado cargos pendientes de contabilizar para comparar la misma base.</p>
     <p>Al confirmar, los saldos reales se concilian mediante ajustes contables fechados en el cierre. Esos ajustes no son ingresos ni gastos y se convierten en la base de los balances posteriores.</p>
-    <div className="balance-review-card"><strong>Cierres de {formatMonthTitle(month)}</strong>{([1,2] as const).map(q=>{const c=Object.values(data.cycleClosings).filter(x=>x.financialMonth===month&&x.quincena===q).sort((a,b)=>b.revision-a.revision)[0];return <p key={q}>Quincena {q}: {c?(closingNeedsReview(data,c)?"Requiere revisión":closingStatusLabel(c)):"Sin cerrar"}</p>;})}</div>
+    <div className="balance-review-card"><strong>Cierres de {formatMonthTitle(month)}</strong>{([1,2] as const).map(q=>{const c=Object.values(data.cycleClosings).filter(x=>x.financialMonth===month&&x.quincena===q).sort((a,b)=>b.revision-a.revision)[0];return <p key={q}>Quincena {q}: {c?(closingNeedsReview(data,c)?"Requiere revisión":closingStatusLabel(data,c)):"Sin cerrar"}</p>;})}</div>
+    {stale && <article className="balance-review-card">
+      <h3>Revisión del cierre al {cutoff}</h3>
+      {differences.length ? <ul>{differences.map((line,i)=><li key={i}>{line}</li>)}</ul>
+        : <p>Los saldos y apartados coinciden. Cambió el historial del corte. Consulta el registro de cambios antes de confirmar.</p>}
+      {closingHasPendingIssues(data, latest) && <p>Revisa primero las incidencias pendientes hasta el corte.</p>}
+      {latest.reconciledAt && !differences.length && !closingHasPendingIssues(data, latest)
+        && latest.balances.every(b=>!b.unavailable && b.reportedMinor !== undefined)
+        ? <button type="button" className="button button-primary" disabled={busy || !synced} onClick={()=>void verify()}>Confirmar revisión sin ajustes</button>
+        : <button type="button" className="button button-secondary" disabled={busy} onClick={()=>{
+            const saved = new Map(latest.balances.map(b=>[b.key,b]));
+            setReports(previous=>{
+              const next = {...previous};
+              for (const b of balances) {
+                const old = saved.get(b.key);
+                if (!next[b.key] && old?.currency === b.currency && !b.unavailable) next[b.key] = minorToInput(old.reportedMinor);
+              }
+              return next;
+            });
+          }}>Completar campos vacíos con saldos reportados</button>}
+    </article>}
     {cutoff>today && <p className="form-warning">Esta quincena aún no termina. Podrás cerrarla desde su último día.</p>}
-    {balances.map(b=>{const parsed=reports[b.key]?.trim()?parseMoneyToCents(reports[b.key].replace(/^-/,"")):null;const value=parsed===null?null:reports[b.key]?.startsWith("-")?-parsed:parsed;return <article className="balance-review-card" key={b.key}>
+    {balances.map(b=>{const signed = b.kind==="card" || Boolean(data.moneyAccounts[b.id]?.bankId && !b.reservedMinor);const parsed=reports[b.key]?.trim()?parseMoneyToCents(reports[b.key].replace(/^-/,"")):null;const value=parsed===null?null:reports[b.key]?.startsWith("-")?-parsed:parsed;return <article className="balance-review-card" key={b.key}>
       <h3>{b.name} · {b.currency}</h3><p>Calculado: <strong>{b.unavailable ? "No reconstruible antes del saldo inicial" : b.kind==="card" ? <CardBalance amount={b.calculatedMinor} currency={b.currency}/> : formatCurrency(b.calculatedMinor,b.currency)}</strong></p>
       {b.kind==="account" && <p>Apartado: {formatCurrency(b.reservedMinor,b.currency)} · Disponible sin apartar: {formatCurrency(b.calculatedMinor-b.reservedMinor,b.currency)}</p>}
-      {b.kind==="card" && <label><input type="checkbox" checked={!!reports[b.key]?.startsWith("-")}
-        onChange={e=>setReports({...reports,[b.key]:(e.target.checked?"-":"")+(reports[b.key]||"").replace(/^-/,"")})}/> Saldo a favor</label>}
-      <MoneyField label="Saldo real al cierre (vacío = no pude confirmarlo)" value={b.kind==="card"?(reports[b.key]||"").replace(/^-/,""):reports[b.key]||""} onChange={v=>setReports({...reports,[b.key]:b.kind==="card" && reports[b.key]?.startsWith("-")?"-"+v.replace(/^-/,""):v})} currency={b.currency} required={false} />
+      {signed && <label><input type="checkbox" checked={!!reports[b.key]?.startsWith("-")}
+        onChange={e=>setReports({...reports,[b.key]:(e.target.checked?"-":"")+(reports[b.key]||"").replace(/^-/,"")})}/> {b.kind==="card"?"Saldo a favor":"Sobregiro"}</label>}
+      <MoneyField label="Saldo real al cierre (vacío = no pude confirmarlo)" value={signed ? (reports[b.key]||"").replace(/^-/,"") : reports[b.key]||""} onChange={v=>setReports({...reports,[b.key]:signed && reports[b.key]?.startsWith("-")?"-"+v.replace(/^-/,""):v})} currency={b.currency} required={false} />
       {value!==null && !b.unavailable && <p className={value===b.calculatedMinor?"remaining-value is-positive":"form-error"}>Diferencia / ajuste al confirmar: {formatCurrency(value-b.calculatedMinor,b.currency)}</p>}
       <button type="button" className="text-button" onClick={()=>setAdjusting(adjusting===b.key?null:b.key)}>Revisar diferencias y movimientos</button>
       {adjusting===b.key && <div><p>Comprueba ingresos omitidos, gastos duplicados, forma de pago, transferencias, comisiones y dinero apartado. Corrige el movimiento original desde su sección antes de usar un ajuste manual.</p>
@@ -145,7 +182,7 @@ export function CycleReviewView({data, actor, synced, syncMessage, pendingCount 
     </div>}
     <button className="button button-primary" aria-describedby={busy || cutoff>today || !synced?"closing-block-reasons":undefined} disabled={busy || cutoff>today || !synced} onClick={()=>void save()}>{busy?"Procesando…":"Cerrar y reconciliar saldos"}</button>
     <BalanceIssuePanel data={data} actor={actor} onCommit={onCommit} period={{month,quincena}} />
-    <h2>Cierres guardados</h2>{closings.map(c=><details className="balance-review-card" key={c.id}><summary>Revisión {c.revision} · {closingNeedsReview(data,c)?"Requiere revisión":closingStatusLabel(c)} · {new Date(c.createdAt).toLocaleString("es-DO")}</summary><p>{c.notes}</p>{c.reconciledAt&&<p>Balances incorporados al ledger: {new Date(c.reconciledAt).toLocaleString("es-DO")} · {c.reconciliationTransactionIds?.length||0} ajuste(s).</p>}{c.balances.map(b=><p key={b.key}>{b.name}: calculado {formatLedgerBalance(b, b.calculatedMinor)} · reportado {b.reportedMinor===undefined?"Sin confirmar":formatLedgerBalance(b, b.reportedMinor)}{b.reportedMinor!==undefined&&b.reportedMinor!==b.calculatedMinor?` · diferencia ${formatCurrency(b.reportedMinor-b.calculatedMinor,b.currency)}`:""}</p>)}</details>)}
+    <h2>Cierres guardados</h2>{closings.map(c=><details className="balance-review-card" key={c.id}><summary>Revisión {c.revision} · {closingNeedsReview(data,c)?"Requiere revisión":closingStatusLabel(data,c)} · {new Date(c.createdAt).toLocaleString("es-DO")}</summary><p>{c.notes}</p>{c.reconciledAt&&<p>Balances incorporados al ledger: {new Date(c.reconciledAt).toLocaleString("es-DO")} · {c.reconciliationTransactionIds?.length||0} ajuste(s).</p>}{c.balances.map(b=><p key={b.key}>{b.name}: calculado {formatLedgerBalance(b, b.calculatedMinor)} · reportado {b.reportedMinor===undefined?"Sin confirmar":formatLedgerBalance(b, b.reportedMinor)}{b.reportedMinor!==undefined&&b.reportedMinor!==b.calculatedMinor?` · diferencia ${formatCurrency(b.reportedMinor-b.calculatedMinor,b.currency)}`:""}</p>)}</details>)}
     <details className="balance-review-card"><summary>Registro de cambios y correcciones</summary>{Object.values(data.changeAudits).sort((a,b)=>b.createdAt.localeCompare(a.createdAt)).map(a=><details key={a.id}><summary>{new Date(a.createdAt).toLocaleString("es-DO")} · {a.description}</summary>{auditEntries(a.after).filter(entry=>isAuditedFinancialPath(entry.path)).map(({path,value})=>{
       const after=value as {description?:string;name?:string;amountMinor?:number;unitPriceCents?:number;quantity?:number;currency?:"DOP"|"USD";reversedAt?:string;notes?:string;deletedAt?:string}|null;
       const before=findAuditValue(a.before,path) as typeof after|undefined;
