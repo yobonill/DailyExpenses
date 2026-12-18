@@ -5,7 +5,7 @@ import { validatePastDate } from "../lib/financialReview";
 import type { AppUserDefinition } from "../config/appUsers";
 import { getMonthKey, getQuincena, toLocalDateKey } from "../lib/date";
 import { dateFromFinancialMonthRule, nextOccurrenceDate } from "../lib/financeDates";
-import { getCardCurrentDebt, getCardPaymentPlanId, getFundAllocated, getFundBalance, getObligationAllocations, getPurchaseGoalReserved, getSavingsTransactionEffect } from "../lib/financialCalculations";
+import { getCardPaymentPlanId, getFundAllocated, getFundBalance, getObligationAllocations, getPurchaseGoalReserved, getSavingsTransactionEffect } from "../lib/financialCalculations";
 import { buildGenerationUpdates, buildPausedMonthlyOccurrenceUpdates, getNonMonthlyPlanOccurrenceDates, isExpandedNonMonthlyPlan } from "../lib/financialGeneration";
 import { buildStartingPointReconciliationUpdates, type StartingPointReconciliationInput } from "../lib/startingPointReconciliation";
 import { createId } from "../lib/id";
@@ -1637,7 +1637,7 @@ export const createFinanceActions = ({ data, user, commitUpdates }: ActionDepend
     if (!card) throw new Error("Tarjeta no encontrada.");
     if (type === "charge" && !card.active) throw new Error("La tarjeta está inactiva.");
     if (type === "charge" && !category?.trim()) throw new Error("Selecciona una categoría para la compra o cargo.");
-    if (amountMinor <= 0 && type !== "adjustment") throw new Error("El monto debe ser mayor que cero.");
+    if (!Number.isSafeInteger(amountMinor) || (amountMinor <= 0 && type !== "adjustment")) throw new Error("El monto debe ser mayor que cero.");
     const sourceCurrency: Currency = affectsCurrentBalance && moneyAccountId
       ? data.moneyAccounts[moneyAccountId]?.currency || "DOP" : "DOP";
     const crossCurrency = sourceCurrency !== currency;
@@ -1645,11 +1645,6 @@ export const createFinanceActions = ({ data, user, commitUpdates }: ActionDepend
       ? crossCurrency ? sourceSettlementMinor || 0 : amountMinor : 0;
     if (type === "payment") {
       if (!Number.isSafeInteger(amountMinor) || !Number.isSafeInteger(transferFeeMinor) || transferFeeMinor < 0) throw new Error("Revisa el monto y la comisión.");
-      if (affectsCurrentBalance) {
-        const currentDebt = getCardCurrentDebt(data, cardId, currency);
-        if (currentDebt <= 0) throw new Error(`La tarjeta no tiene deuda pendiente en ${currency}.`);
-        if (amountMinor > currentDebt) throw new Error("El pago no puede exceder la deuda pendiente. Para corregir el balance, registra un ajuste.");
-      }
       if (crossCurrency && (!Number.isSafeInteger(sourceSettlementMinor) || paymentCashAmount <= 0)) {
         throw new Error(`Escribe el monto real descontado en ${sourceCurrency}.`);
       }

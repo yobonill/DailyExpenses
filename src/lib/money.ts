@@ -60,3 +60,10 @@ export const parseMoneyToCents = (rawValue: string): number | null => {
 
 export const minorToInput = (minor: number | undefined): string =>
   typeof minor === "number" ? (minor / 100).toFixed(2) : "";
+
+/** Use the signed ledger balance only for calculations, including closing adjustments. */
+export function formatLedgerBalance(balance: { kind: "card" | "account"; currency: "DOP" | "USD" }, amount: number): string {
+  return balance.kind === "card" && amount < 0
+    ? `Saldo a favor ${formatCurrency(-amount, balance.currency)}`
+    : formatCurrency(amount, balance.currency);
+}

@@ -60,10 +60,6 @@ export function previewClosingReconciliation(data: FinancialData, closing: Cycle
       errors.push(`${balance.name}: el saldo real es menor que el dinero apartado. Revisa primero los ahorros vinculados.`);
       continue;
     }
-    if (balance.kind === "card" && balance.reportedMinor < 0) {
-      errors.push(`${balance.name}: la deuda reportada no puede ser negativa.`);
-      continue;
-    }
     lines.push({
       key: balance.key,
       kind: balance.kind,

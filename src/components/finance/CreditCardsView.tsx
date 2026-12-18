@@ -1,3 +1,4 @@
+import { CardBalance } from "./CardBalance";
 import { AccountHistory } from "./AccountHistory";
 import { useEffect, useMemo, useState, type FormEvent } from "react";
 import { EXPENSE_CATEGORIES } from "../../config/financeCategories";
@@ -265,10 +266,6 @@ function CardTransactionModal({
       setError("Selecciona una categoría para la compra o cargo.");
       return;
     }
-    if (type === "payment" && !includedInCurrentBalance && parsedAmount > currentDebt) {
-      setError("El pago no puede exceder la deuda pendiente.");
-      return;
-    }
     if (type === "payment" && crossCurrency && !parsedSourceSettlement) {
       setError(`Escribe cuánto se descontó realmente en ${paymentSourceCurrency}.`);
       return;
@@ -315,17 +312,23 @@ function CardTransactionModal({
     <Modal title={`${initialType === "payment" ? "Pagar" : "Movimiento"} · ${card.name}`} onClose={onClose}>
       <form className="form-grid" onSubmit={submit}>
         <label className="field"><span>Tipo</span><select value={type} onChange={(event) => changeType(event.target.value as CardTransaction["type"])}><option value="charge">Compra / cargo</option><option value="payment">Pago</option><option value="credit">Crédito / devolución</option><option value="adjustment">Ajuste</option></select></label>
-        <CurrencyField value={currency} onChange={changeCurrency} label={type === "payment" ? "Moneda de la deuda" : "Moneda"} />
-        {type === "payment" && (
+        <CurrencyField value={currency} onChange={changeCurrency} label={type === "payment" ? "Moneda de la tarjeta" : "Moneda"} />
+        {(type === "payment" || type === "credit") && (
           <div className="form-summary">
-            <span>Deuda pendiente en {currency}</span>
-            <strong>{formatCurrency(currentDebt, currency)}</strong>
+            <span>{currentDebt < 0 ? "Balance" : "Deuda pendiente"} en {currency}</span>
+            <strong><CardBalance amount={currentDebt} currency={currency} /></strong>
           </div>
         )}
         {type === "adjustment" && (
           <fieldset className="choice-field"><legend>Dirección del ajuste</legend><label><input type="radio" checked={adjustmentDirection === "increase"} onChange={() => setAdjustmentDirection("increase")} /> Aumentar deuda</label><label><input type="radio" checked={adjustmentDirection === "decrease"} onChange={() => setAdjustmentDirection("decrease")} /> Reducir deuda</label></fieldset>
         )}
-        <MoneyField label={type === "payment" ? `Deuda que se pagará en ${currency}` : "Monto"} value={amount} onChange={setAmount} currency={currency} />
+        {(type === "credit" || (type === "payment" && !includedInCurrentBalance))
+          && parsedAmount != null && parsedAmount > 0 && parsedAmount > currentDebt && (
+          <p role="status" className="card-credit">
+            Saldo a favor después de registrar este movimiento: {formatCurrency(parsedAmount - currentDebt, currency)}
+          </p>
+        )}
+        <MoneyField label={type === "payment" ? `Monto del pago en ${currency}` : "Monto"} value={amount} onChange={setAmount} currency={currency} />
         <label className="field"><span>Fecha</span><input type="date" value={date} onChange={(event) => {
           const nextDate = event.target.value;
           setDate(nextDate);
@@ -351,7 +354,7 @@ function CardTransactionModal({
             <p className="privacy-note">
               {includedInCurrentBalance
                 ? "No se volverá a registrar una salida de dinero."
-                : `La deuda se reducirá en ${currency} y la salida se registrará en ${paymentSourceCurrency}.`}
+                : `El pago se aplicará en ${currency} y la salida se registrará en ${paymentSourceCurrency}.`}
               {effectiveRate && <> Tasa efectiva: <strong>RD${formatExchangeRate(effectiveRate)} por US$1</strong>.</>}
             </p>
           </>
@@ -408,7 +411,7 @@ export function CreditCardsView({
 
   return (
     <section className="finance-page">
-      <PageHeading eyebrow="Deudas por moneda" title="Tarjeta" action={!cards.length ? <button className="button button-primary heading-action" type="button" onClick={() => setForm("new")}>＋ Configurar tarjeta</button> : undefined} />
+      <PageHeading eyebrow="Balances por moneda" title="Tarjeta" action={!cards.length ? <button className="button button-primary heading-action" type="button" onClick={() => setForm("new")}>＋ Configurar tarjeta</button> : undefined} />
       {!cards.length ? (
         <EmptyPanel title="Sin tarjetas" text="Registra una tarjeta con sus fechas de corte y pago. DOP y USD se manejarán por separado." />
       ) : (
@@ -426,8 +429,8 @@ export function CreditCardsView({
               <article className="credit-card-panel" id={`card-${card.id}`} key={card.id}>
                 <header><div><span>{(card.bankId && data.banks[card.bankId]?.name) || card.bank || "Tarjeta"}{card.lastFour ? ` · •••• ${card.lastFour}` : ""}</span><h2>{card.name}</h2></div><StatusChip status={card.active ? "paid" : "cancelled"} label={card.active ? "Activa" : "Inactiva"} /></header>
                 <div className="card-balance-grid">
-                  <div><span>Deuda DOP</span><strong>{formatCurrency(dopDebt, "DOP")}</strong>{dopCovered > 0 && <small>{formatCurrency(dopCovered, "DOP")} cubierto por ahorros</small>}</div>
-                  <div><span>Deuda USD</span><strong>{formatCurrency(usdDebt, "USD")}</strong>{usdCovered > 0 && <small>{formatCurrency(usdCovered, "USD")} cubierto por ahorros</small>}</div>
+                  <div><span>Balance DOP</span><strong><CardBalance amount={dopDebt} currency="DOP" /></strong>{dopCovered > 0 && <small>{formatCurrency(dopCovered, "DOP")} cubierto por ahorros</small>}</div>
+                  <div><span>Balance USD</span><strong><CardBalance amount={usdDebt} currency="USD" /></strong>{usdCovered > 0 && <small>{formatCurrency(usdCovered, "USD")} cubierto por ahorros</small>}</div>
                 </div>
                 <div className="card-dates"><span>Corte: día {card.cutDay}</span><span>Pago: día {card.dueDay}</span></div>
                 {cardStatements.map((statement) => {

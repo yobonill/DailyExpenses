@@ -83,7 +83,7 @@ describe("shared financial integrity", () => {
     expect(isFinanciallyConsistent(data)).toBe(false);
   });
 
-  it("rejects concurrent card payments that would overpay the balance", () => {
+  it("accepts two payments whose combined amount creates a credit", () => {
     const data = createEmptyFinancialData();
     data.creditCards.card = {
       id: "card", name: "Visa", cutDay: 20, dueDay: 15, active: true,
@@ -99,7 +99,7 @@ describe("shared financial integrity", () => {
       id: "second", cardId: "card", currency: "USD", type: "payment", amountMinor: 700,
       settlementAmountDopMinor: 43750, transactionDate: "2026-08-20", description: "Segundo pago", ...metadata,
     };
-    expect(isFinanciallyConsistent(data)).toBe(false);
+    expect(isFinanciallyConsistent(data)).toBe(true);
   });
 
   it("validates purchase-goal savings and linked card purchases", () => {

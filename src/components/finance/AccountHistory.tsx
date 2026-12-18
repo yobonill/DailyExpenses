@@ -1,3 +1,4 @@
+import { CardBalance } from "./CardBalance";
 import { transferRate } from "../../lib/transferAmounts";
 import { historyCycleMonths, movementCycleBounds, cycleStatus, assertMovementCycleDate } from "../../lib/historyCycles";
 import { createContext, useContext, useMemo, useRef, useState, type ReactNode } from "react";
@@ -10,7 +11,7 @@ import { balancesAt } from "../../lib/financialReview";
 import { getLoanBalance } from "../../lib/loanLedger";
 import { applyFinancialUpdates } from "../../lib/financialState";
 import { compareMoneyAccounts, getActiveBankAccounts, moneyAccountLabel } from "../../lib/moneyLedger";
-import { formatCurrency, minorToInput, parseMoneyToCents } from "../../lib/money";
+import { formatLedgerBalance, formatCurrency, minorToInput, parseMoneyToCents } from "../../lib/money";
 import { getBudgetCycleRange, getMonthKey, formatMonthTitle, formatBudgetCycleRange, toLocalDateKey } from "../../lib/date";
 import { EXPENSE_CATEGORIES } from "../../config/financeCategories";
 import { Modal, MoneyField } from "./Shared";
@@ -73,7 +74,7 @@ function HistoryWorkspace({data,expenses,user,onCommit,scope,onClose}:HistoryCon
   const summaries=useMemo(()=>{
     const keys=scope.kind==="bank"?accounts.filter(a=>!account||a.id===account).map(a=>({key:a.id,currency:a.currency,name:moneyAccountLabel(a.id,data),opening:a.openingBalanceMinor,openingDate:a.openingDate})):
       scope.kind==="account"?[{key:scope.id,currency:data.moneyAccounts[scope.id].currency,name:name||"",opening:data.moneyAccounts[scope.id].openingBalanceMinor,openingDate:data.moneyAccounts[scope.id].openingDate}]:
-      scope.kind==="card"?(["DOP","USD"] as const).map(c=>({key:c,currency:c,name:`Deuda ${c}`,opening:c==="DOP"?data.creditCards[scope.id].openingCurrentDebtDopMinor:data.creditCards[scope.id].openingCurrentDebtUsdMinor,openingDate:data.creditCards[scope.id].openingDate})):
+      scope.kind==="card"?(["DOP","USD"] as const).map(c=>({key:c,currency:c,name:`Balance ${c}`,opening:c==="DOP"?data.creditCards[scope.id].openingCurrentDebtDopMinor:data.creditCards[scope.id].openingCurrentDebtUsdMinor,openingDate:data.creditCards[scope.id].openingDate})):
       [{key:scope.id,currency:data.loans[scope.id].currency,name:"Capital pendiente",opening:data.loans[scope.id].openingBalanceMinor,openingDate:data.loans[scope.id].openingDate}];
     return keys.filter(k=>!currency||k.currency===currency).map(k=>({...k,before:k.opening+rows.filter(r=>r.key===k.key&&start&&r.date<start).reduce((s,r)=>s+r.delta,0),after:k.opening+rows.filter(r=>r.key===k.key&&(!end||r.date<=end)).reduce((s,r)=>s+r.delta,0)}));
   },[data,scope.kind,scope.id,start,end,currency,account,rows]);
@@ -90,12 +91,12 @@ function HistoryWorkspace({data,expenses,user,onCommit,scope,onClose}:HistoryCon
       {scope.kind==="bank"&&<label className="field"><span>Cuenta</span><select value={account} onChange={e=>{setAccount(e.target.value);setReported("");}}><option value="">Todas las cuentas</option>{accounts.map(a=><option key={a.id} value={a.id}>{moneyAccountLabel(a.id,data)} · {a.currency}</option>)}</select></label>}
     </div>
     <>
-    <div className="history-balance-summaries">{summaries.map(s=><div className="form-summary" key={s.key}><strong>{s.name}</strong>{start&&start<s.openingDate?<span>El ciclo comienza antes del saldo inicial ({s.openingDate}); el historial anterior puede estar incompleto.</span>:null}<span>Inicial: {formatCurrency(s.before,s.currency)}</span><strong>Final: {formatCurrency(s.after,s.currency)}</strong></div>)}</div>
+    <div className="history-balance-summaries">{summaries.map(s=><div className="form-summary" key={s.key}><strong>{s.name}</strong>{start&&start<s.openingDate?<span>El ciclo comienza antes del saldo inicial ({s.openingDate}); el historial anterior puede estar incompleto.</span>:null}<span>Inicial: {scope.kind==="card"?<CardBalance amount={s.before} currency={s.currency}/>:formatCurrency(s.before,s.currency)}</span><strong>Final: {scope.kind==="card"?<CardBalance amount={s.after} currency={s.currency}/>:formatCurrency(s.after,s.currency)}</strong></div>)}</div>
     {summaries.length===1&&<div className="history-statement-compare"><MoneyField label="Saldo final según el banco (opcional)" value={reported} onChange={setReported} currency={summaries[0].currency} required={false}/>{report!==null&&reported!==""&&<strong>Diferencia (banco − aplicación): {formatCurrency(report-summaries[0].after,summaries[0].currency)}</strong>}</div>}
     </>
     <div className="row-actions"><button className="button button-primary" disabled={!canAdd} onClick={()=>open()}>＋ Agregar movimiento</button></div>
     <p className="privacy-note">Los ciclos cerrados son de solo lectura. Eliminar anula la operación y sus efectos vinculados; se conserva la auditoría.</p>
-    <div className="history-workspace-list" ref={list}>{visible.map(r=><article className="history-movement" key={r.id}><div><strong>{r.name}</strong><small>{r.date} · {r.label}</small><small>{scope.kind==="card"?"Deuda":scope.kind==="loan"?"Capital":"Saldo"} después: {formatCurrency(r.balance,r.currency)}</small></div><div><strong>{r.delta>0?"+":""}{formatCurrency(r.delta,r.currency)}</strong><div className="inline-actions">{r.locked?<small>Ciclo cerrado</small>:<><button onClick={()=>open(r.target)}>Editar</button><button className="danger-text" onClick={()=>open(r.target,true)}>Eliminar</button></>}</div></div></article>)}{!visible.length&&<p className="muted-panel">Sin movimientos en este ciclo.</p>}</div>
+    <div className="history-workspace-list" ref={list}>{visible.map(r=><article className="history-movement" key={r.id}><div><strong>{r.name}</strong><small>{r.date} · {r.label}</small><small>{scope.kind==="card"?"Balance":scope.kind==="loan"?"Capital":"Saldo"} después: {scope.kind==="card"?<CardBalance amount={r.balance} currency={r.currency}/>:formatCurrency(r.balance,r.currency)}</small></div><div><strong>{r.delta>0?"+":""}{formatCurrency(r.delta,r.currency)}</strong><div className="inline-actions">{r.locked?<small>Ciclo cerrado</small>:<><button onClick={()=>open(r.target)}>Editar</button><button className="danger-text" onClick={()=>open(r.target,true)}>Eliminar</button></>}</div></div></article>)}{!visible.length&&<p className="muted-panel">Sin movimientos en este ciclo.</p>}</div>
     {error&&<p role="alert" className="form-error">{error}</p>}
   </Modal>;
 }
@@ -123,7 +124,7 @@ function HistoryForm({data,expenses,user,onCommit,scope,initial,target,remove,on
   const build=async()=>{setError("");setBusy(true);try{const patch=await buildHistoryUpdates(data,expenses,user,scope,isTransfer?{...input,currency:sourceCurrency}:input,target,remove);setPreview(patch);setBase(data);}catch(e){setError(e instanceof Error?e.message:"No se pudo preparar.");}finally{setBusy(false);}};
   const save=async()=>{if(!preview)return;setError(""); if(base!==data){setPreview(null);setError("Los datos cambiaron. Revisa nuevamente la vista previa.");return;}setBusy(true);try{assertMovementCycleDate(data,input.cycleMonth,input.date);assertOpenHistoryUpdates(data,preview);await onCommit(preview);onClose();}catch(e){setError(e instanceof Error?e.message:"No se pudo guardar.");}finally{setBusy(false);}};
   const after=preview?applyFinancialUpdates(data,preview):data;
-  const changes=balancesAt(data,toLocalDateKey()).flatMap(b=>{const a=balancesAt(after,toLocalDateKey()).find(x=>x.key===b.key);return a&&(a.calculatedMinor!==b.calculatedMinor||a.reservedMinor!==b.reservedMinor)?[`${b.name}: ${formatCurrency(b.calculatedMinor,b.currency)} → ${formatCurrency(a.calculatedMinor,b.currency)} (apartado: ${formatCurrency(b.reservedMinor,b.currency)} → ${formatCurrency(a.reservedMinor,b.currency)})`]:[];});
+  const changes=balancesAt(data,toLocalDateKey()).flatMap(b=>{const a=balancesAt(after,toLocalDateKey()).find(x=>x.key===b.key);return a&&(a.calculatedMinor!==b.calculatedMinor||a.reservedMinor!==b.reservedMinor)?[`${b.name}: ${formatLedgerBalance(b, b.calculatedMinor)} → ${formatCurrency(a.calculatedMinor,b.currency)} (apartado: ${formatCurrency(b.reservedMinor,b.currency)} → ${formatCurrency(a.reservedMinor,b.currency)})`]:[];});
   for(const loan of Object.values(data.loans)){const before=getLoanBalance(data,loan.id),next=getLoanBalance(after,loan.id);if(before!==next)changes.push(`${loan.name} · capital: ${formatCurrency(before,loan.currency)} → ${formatCurrency(next,loan.currency)}`);}
   const money=(key:"amountMinor"|"feeMinor"|"settlementMinor"|"interestMinor"|"chargesMinor"|"receivedMinor",label:string,currency=input.currency)=><HistoryMoney key={`${key}:${currency}:${key==="settlementMinor"||key==="feeMinor"?input.accountId:""}`} label={label} value={input[key] ?? 0} currency={currency} onChange={v=>set(key,v)}/>;
   return <Modal title={remove?"Eliminar movimiento":target?"Editar movimiento":"Agregar movimiento"} onClose={()=>{if(!busy)onClose();}} wide confirmClose>

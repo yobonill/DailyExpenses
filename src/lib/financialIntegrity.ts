@@ -189,12 +189,9 @@ export const findFinancialIntegrityIssue = (candidate: FinancialData): Financial
   for (const [cardId, card] of Object.entries(candidate.creditCards)) {
     if (card.bankId && !candidate.banks[card.bankId]) return issue("card-bank", "El banco de la tarjeta no existe.", [`creditCards/${cardId}`]);
     for (const currency of ["DOP", "USD"] as const) {
-      const rawDebt = Object.values(candidate.cardTransactions).filter(t=>t.cardId===cardId && t.currency===currency && !t.reversedAt && t.affectsCurrentBalance!==false)
-        .reduce((n,t)=>n+((t.type==="payment" || t.type==="credit")?-t.amountMinor:t.amountMinor), currency==="DOP"?card.openingCurrentDebtDopMinor:card.openingCurrentDebtUsdMinor);
-      if (rawDebt < 0) return issue("card-overpayment", "Los pagos o créditos exceden la deuda de la tarjeta.", [`creditCards/${cardId}`], { currency, debtMinor: rawDebt });
+      // Negative card balances represent credit available for later purchases.
+      if (!Number.isSafeInteger(getCardCurrentDebt(candidate, cardId, currency))) return issue("card-balance", "El balance de la tarjeta no es válido.", [`creditCards/${cardId}`], { currency });
     }
-    if (getCardCurrentDebt(candidate, cardId, "DOP") < 0
-      || getCardCurrentDebt(candidate, cardId, "USD") < 0) return issue("card-debt", "La deuda calculada de la tarjeta es negativa.", [`creditCards/${cardId}`]);
   }
   for (const income of Object.values(candidate.incomeOccurrences)) {
     const account = income.moneyAccountId ? candidate.moneyAccounts[income.moneyAccountId] : undefined;

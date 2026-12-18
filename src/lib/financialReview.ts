@@ -73,7 +73,7 @@ export function buildClosing(data: FinancialData, month: string, quincena: 1|2, 
   validatePastDate(cutoff);
   const balances = balancesAt(data, cutoff).map(b => {
     const value = reports[b.key];
-    if (value !== undefined && (!Number.isSafeInteger(value) || (b.kind === "card" && value < 0))) throw new Error("El saldo reportado no es válido.");
+    if (value !== undefined && !Number.isSafeInteger(value)) throw new Error("El saldo reportado no es válido.");
     return { ...b, reportedMinor: value };
   });
   if (!balances.length) throw new Error("Configura tus cuentas antes de cerrar una quincena.");

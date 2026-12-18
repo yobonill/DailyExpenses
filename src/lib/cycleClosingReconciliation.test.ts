@@ -49,7 +49,7 @@ describe("cycle closing reconciliation", () => {
     expect(() => buildClosingReconciliationUpdates(result, result.cycleClosings[closing.id], actor)).toThrow(/ya fue reconciliado/i);
   });
 
-  it("reconciles credit-card debt independently without changing equal ledgers", () => {
+  it.each([8_000, -28])("reconciles a signed card balance of %i without changing equal ledgers", (reported) => {
     const data = accountFixture();
     data.creditCards.card = {
       id: "card", name: "Tarjeta", cutDay: 15, dueDay: 12, active: true, openingDate: "2026-09-15",
@@ -58,15 +58,15 @@ describe("cycle closing reconciliation", () => {
     };
     const closing = buildClosing(data, "2026-09", 1, {
       "account:cash": 10_000,
-      "card:card:DOP": 8_000,
+      "card:card:DOP": reported,
       "card:card:USD": 500,
     }, "", actor);
     const result = applyFinancialUpdates(data, buildClosingReconciliationUpdates(data, closing, actor));
-    expect(balancesAt(result, "2026-09-29").find((item) => item.key === "card:card:DOP")?.calculatedMinor).toBe(8_000);
+    expect(balancesAt(result, "2026-09-29").find((item) => item.key === "card:card:DOP")?.calculatedMinor).toBe(reported);
     expect(balancesAt(result, "2026-09-29").find((item) => item.key === "card:card:USD")?.calculatedMinor).toBe(500);
     const adjustments = Object.values(result.cardTransactions).filter((item) => item.closingReconciliationId === closing.id);
     expect(adjustments).toHaveLength(1);
-    expect(adjustments[0].amountMinor).toBe(-2_000);
+    expect(adjustments[0].amountMinor).toBe(reported - 10_000);
   });
 
   it("refuses an old close if its cutoff history changed after it was saved", () => {

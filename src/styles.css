@@ -902,3 +902,5 @@ tbody tr:last-child td { border-bottom: 0; }
 .pending-comparison .pending-difference { background: #e6a23c22; }
 .pending-expanded pre { max-height: 16rem; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; font-size: .8rem; }
 .pending-expanded .settings-actions { display: flex; flex-wrap: wrap; gap: .45rem; }
+
+body .card-credit { color: #19704a; font-weight: 700; font-size: inherit; }

@@ -49,23 +49,6 @@ export function prepareReviewedUpdates(data: FinancialData, requested: Record<st
       balance = after;
     }
   }
-  candidate = applyFinancialUpdates(data, updates);
-  const changedCards = new Set(Object.entries(updates).filter(([p])=>p.startsWith("cardTransactions/")).map(([,v])=>(v as {cardId?:string})?.cardId));
-  for (const cardId of changedCards) {
-    const card = cardId ? candidate.creditCards[cardId] : undefined;
-    if (!card) continue;
-    for (const currency of ["DOP","USD"] as const) {
-      let debt = currency === "DOP" ? card.openingCurrentDebtDopMinor : card.openingCurrentDebtUsdMinor;
-      const byDate = new Map<string,number>();
-      for (const t of Object.values(candidate.cardTransactions).filter(t=>t.cardId===cardId && t.currency===currency && !t.reversedAt && t.affectsCurrentBalance!==false)) {
-        byDate.set(t.transactionDate,(byDate.get(t.transactionDate)||0)+((t.type==="payment"||t.type==="credit")?-t.amountMinor:t.amountMinor));
-      }
-      for (const [date,delta] of [...byDate].sort(([a],[b])=>a.localeCompare(b))) {
-        debt += delta;
-        if (debt < 0) throw new Error(`El cambio dejaría un pago o crédito superior a la deuda registrada de ${card.name} (${currency}) al ${date}. Revisa la fecha y los cargos anteriores.`);
-      }
-    }
-  }
   assertOpenHistoryUpdates(data, updates);
   const issues = createBalanceIssues(data, updates, actor);
   if (issues.length) {

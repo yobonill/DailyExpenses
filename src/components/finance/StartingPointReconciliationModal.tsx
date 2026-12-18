@@ -1,3 +1,4 @@
+import { CardBalance } from "./CardBalance";
 import { useMemo, useState, type Dispatch, type FormEvent, type SetStateAction } from "react";
 import { formatMonthTitle, formatShortDate, toLocalDateKey } from "../../lib/date";
 import { getCardCurrentDebt } from "../../lib/financialCalculations";
@@ -111,7 +112,7 @@ export function StartingPointReconciliationModal({ data, monthKey, quincena, onC
         <p className="privacy-note">Usa las facturas e ingresos que ya registraste. Los elementos seleccionados quedarán completados como históricos, sin generar cargos de tarjeta, retiros de ahorros ni nuevas salidas de efectivo.</p>
         <label className="field"><span>Seguimiento exacto desde</span><input type="date" max={toLocalDateKey()} value={trackingStartDate} disabled={Boolean(existingStartDate)} onChange={(event) => setTrackingStartDate(event.target.value)} /><small className="field-help">{existingStartDate ? "Esta fecha ya quedó fijada durante la primera reconciliación." : "Los movimientos normales registrados después de establecer este punto sí afectarán sus balances."}</small></label>
 
-        {activeCard && <section className="reconciliation-balance-card"><div><span>Deuda actual registrada DOP</span><strong>{formatCurrency(getCardCurrentDebt(data, activeCard.id, "DOP"), "DOP")}</strong></div><div><span>Deuda actual registrada USD</span><strong>{formatCurrency(getCardCurrentDebt(data, activeCard.id, "USD"), "USD")}</strong></div><p>La reconciliación no modificará estos balances.</p></section>}
+        {activeCard && <section className="reconciliation-balance-card"><div><span>Balance registrado DOP</span><strong><CardBalance amount={getCardCurrentDebt(data, activeCard.id, "DOP")} currency="DOP" /></strong></div><div><span>Balance registrado USD</span><strong><CardBalance amount={getCardCurrentDebt(data, activeCard.id, "USD")} currency="USD" /></strong></div><p>La reconciliación no modificará estos balances.</p></section>}
 
         <label className="field"><span>Origen de las facturas anteriores</span><select value={historicalSource} onChange={(event) => setHistoricalSource(event.target.value as HistoricalPaymentSource)}><option value="unknown">No especificar</option><option value="creditCardOpeningBalance" disabled={!activeCard}>Tarjeta · ya incluido en la deuda registrada</option><option value="cashOrBankBeforeTracking">Efectivo, débito o transferencia · ya pagado</option></select><small className="field-help">Si las facturas tuvieron distintos métodos o no quieres reconstruirlos, deja “No especificar”. Ninguna opción modifica los balances actuales.</small></label>
 

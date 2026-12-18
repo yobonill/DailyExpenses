@@ -1,3 +1,4 @@
+import { prepareReviewedUpdates } from "./reviewedUpdates";
 import { describe, expect, it } from "vitest";
 import { createFinanceActions } from "../hooks/useFinanceActions";
 import { createEmptyFinancialData, applyFinancialUpdates } from "./financialState";
@@ -44,5 +45,49 @@ describe("cross-currency card payments", () => {
     expect(getMoneyAccountBalance(d,source)).toBe(1000000);
     expect(getCardCurrentDebt(d,"c",debt)).toBe(before);
     expect(isFinanciallyConsistent(d)).toBe(true);
+  });
+});
+
+describe("card credit balances", () => {
+  function setup(openingUsd: number) {
+    let data = fixture();
+    data.creditCards.c.openingCurrentDebtUsdMinor = openingUsd;
+    const actions = () => createFinanceActions({
+      data, user, commitUpdates: async patch => {
+        const reviewed = prepareReviewedUpdates(data, patch, user.uid, {
+          warn: message => { throw new Error(message); }, confirm: () => true,
+        });
+        data = applyFinancialUpdates(data, reviewed);
+      },
+    });
+    return { actions, read: () => data };
+  }
+
+  it("keeps the full DOP debit and fee, then uses credit on USD purchases", async () => {
+    const { actions, read } = setup(15026);
+    await actions().addCardTransaction("c", "USD", "payment", 15054, "2026-09-20", "Pago", undefined, 932595, true, "DOP", "bankTransfer", 1865);
+    expect(getMoneyAccountBalance(read(), "DOP")).toBe(65540);
+    expect(getCardCurrentDebt(read(), "c", "USD")).toBe(-28);
+    expect(getCardCurrentDebt(read(), "c", "DOP")).toBe(900000);
+    expect(calculateReportTotals(read(), [], ["2026-09"], "all", "DOP").cashFlow).toBe(-934460);
+    for (const [amount, balance] of [[10, -18], [100, 82]]) {
+      await actions().addCardTransaction("c", "USD", "charge", amount, "2026-09-21", "Compra", undefined, undefined, true, undefined, "bankTransfer", 0, "Otros");
+      expect(getCardCurrentDebt(read(), "c", "USD")).toBe(balance);
+    }
+  });
+
+  it("accepts zero-debt payments and cashback, keeps other cards separate and reverses the payment", async () => {
+    const { actions, read } = setup(0);
+    read().creditCards.other = { ...read().creditCards.c, id: "other", openingCurrentDebtUsdMinor: 500 };
+    await actions().addCardTransaction("c", "USD", "payment", 100, "2026-09-20", "Pago", undefined, undefined, true, "USD");
+    const payment = Object.values(read().cardTransactions)[0];
+    await actions().addCardTransaction("c", "USD", "credit", 25, "2026-09-21", "Cashback");
+    const report = calculateReportTotals(read(), [], ["2026-09"], "all", "USD");
+    expect(report.endingCardCredit).toBe(125);
+    expect(report.endingCardDebt).toBe(500);
+    expect(getMoneyAccountBalance(read(), "USD")).toBe(999900);
+    await actions().reverseCardTransaction(payment.id);
+    expect(getCardCurrentDebt(read(), "c", "USD")).toBe(-25);
+    expect(getMoneyAccountBalance(read(), "USD")).toBe(1000000);
   });
 });

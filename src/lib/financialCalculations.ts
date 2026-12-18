@@ -403,6 +403,7 @@ export interface CurrencyReportTotals {
   savingsWithdrawals: number;
   bankFees: number;
   endingCardDebt: number;
+  endingCardCredit: number;
   spending: number;
   cashFlow: number;
   planningIncome: number;
@@ -491,8 +492,13 @@ export const calculateReportTotals = (
     .map((monthKey) => quincena === "all" ? getBudgetCycleRange(monthKey).endDateKey : getQuincenaRange(monthKey, quincena).endDateKey)
     .sort()
     .at(-1) || "0000-00-00";
-  const endingCardDebt = Object.keys(data.creditCards)
-    .reduce((total, cardId) => total + getCardDebtAtDate(data, cardId, currency, reportEndDate), 0);
+  let endingCardDebt = 0;
+  let endingCardCredit = 0;
+  for (const cardId of Object.keys(data.creditCards)) {
+    const balance = getCardDebtAtDate(data, cardId, currency, reportEndDate);
+    if (balance < 0) endingCardCredit -= balance;
+    else endingCardDebt += balance;
+  }
   const obligationPaidWithoutNewSpending = [...monthly, ...nonMonthly].reduce((sum,item) => sum + (item.status === "paid" && resolvedPaymentForOccurrence(data,item) ? item.actualAmountMinor ?? item.expectedAmountMinor : 0),0);
   const spending = dailySpending + monthlyPaid + nonMonthlyPaid - obligationPaidWithoutNewSpending + manualCardSpending + bankFees;
   const cashFlow = receivedIncome - dailyCashSpending - cashPaidObligations - cardPaymentCashOutflow - bankFees - savingsDeposits + savingsWithdrawals;
@@ -523,6 +529,7 @@ export const calculateReportTotals = (
     savingsWithdrawals,
     bankFees,
     endingCardDebt,
+    endingCardCredit,
     spending,
     cashFlow,
     planningIncome,
